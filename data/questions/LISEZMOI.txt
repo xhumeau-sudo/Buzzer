@@ -1,0 +1,14 @@
+Dépose ici tes propres questions dans un fichier .json, par exemple famille.json :
+
+{
+  "questions": [
+    ["Famille", "enfant", "Comment s'appelle le chat de la maison ?", ["Nesty", "Félix", "Minou", "Garfield"], "blague: Il répond surtout au bruit des croquettes."],
+    ["Famille", "adulte", "Dans quelle ville habite la famille ?", ["Plaisir", "Versailles", "Trappes", "Élancourt", "Maurepas", "Guyancourt", "Les Clayes-sous-Bois", "Neauphle"], ""]
+  ]
+}
+
+Format : [thème, niveau, question, [bonne réponse en premier, puis les pièges], anecdote]
+- niveau : enfant (jusqu'à 14 ans), ado (15 à 20 ans) ou adulte
+- propositions : 4 pour les enfants, 6 pour les ados, 8 pour les adultes (au minimum 2)
+- anecdote facultative ; préfixe « blague: » ou « anecdote: » pour changer l'étiquette (sinon « Le saviez-vous ? »)
+Puis : page animateur > Réglages > Recharger le contenu.

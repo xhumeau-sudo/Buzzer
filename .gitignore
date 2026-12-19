@@ -1,0 +1,11 @@
+node_modules/
+data/*
+!data/.gitkeep
+!data/images/
+!data/blindtest/
+!data/questions/
+data/images/*
+data/blindtest/*
+data/questions/*
+!data/**/.gitkeep
+!data/**/LISEZMOI.txt

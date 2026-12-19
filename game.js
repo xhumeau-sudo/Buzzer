@@ -1,0 +1,766 @@
+'use strict';
+/*
+ * Moteur de jeu Buzzer : joueurs, équipes, manches, questions, scores.
+ * Aucune dépendance réseau : le serveur s'abonne aux changements via onChange.
+ */
+
+const LEVELS = ['enfant', 'ado', 'adulte'];
+const LEVEL_LABELS = { enfant: 'Enfants', ado: 'Ados', adulte: 'Adultes' };
+const LEVEL_ICONS = { enfant: '🧸', ado: '🎧', adulte: '👔' };
+
+// Nombre de choix proposés quand tout le monde voit le même média (blind test, images).
+const CHOICES_BY_LEVEL = { enfant: 4, ado: 6, adulte: 8 };
+
+const ROUND_TYPES = {
+  culture: { label: 'Culture générale', icon: '🧠', duration: 20 },
+  zoom: { label: 'Zoom mystère', icon: '🔍', duration: 20 },
+  images: { label: 'Photos à deviner', icon: '🖼️', duration: 20 },
+  blindtest: { label: 'Blind test', icon: '🎵', duration: 25 },
+  buzzer: { label: 'Buzzer', icon: '🔴', duration: 30 },
+};
+
+// Sources possibles d'une manche Buzzer.
+const BUZZER_SOURCES = { blindtest: 'Musique', zoom: 'Zoom mystère', images: 'Photos' };
+// Délai avant de pouvoir buzzer, par niveau (en secondes) : les plus jeunes partent avant.
+const BUZZ_DELAYS = { enfant: 0, ado: 2, adulte: 4 };
+
+const TEAM_PRESETS = [
+  { name: 'Rennes', color: '#e5484d' },
+  { name: 'Lutins', color: '#30a46c' },
+  { name: 'Flocons', color: '#3e8ef7' },
+  { name: 'Étoiles', color: '#f5a524' },
+];
+
+const AVATARS = ['🎅', '🤶', '🦌', '⛄', '🎄', '🌟', '🍪', '🎁', '🐧', '🦊', '🐻', '🐱', '🐶', '🦄', '🐸', '🐼', '🦁', '🐯', '🐨', '🐙', '🦉', '🐢', '🚀', '⚽'];
+
+const POINTS_BASE = 500;
+const POINTS_SPEED = 500;
+const REVEAL_MS = 8000;
+const SCORES_MS = 10000;
+const INTRO_MS = 5000;
+const MAX_NAME = 16;
+
+function shuffle(arr, rnd = Math.random) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function uid(n = 10) {
+  const c = 'abcdefghijkmnpqrstuvwxyz23456789';
+  let s = '';
+  for (let i = 0; i < n; i++) s += c[Math.floor(Math.random() * c.length)];
+  return s;
+}
+
+function cleanName(name) {
+  return String(name || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, MAX_NAME);
+}
+
+class Game {
+  constructor({ content, timers = { setTimeout, clearTimeout }, now = () => Date.now(), rnd = Math.random } = {}) {
+    this.content = content; // { questions, zoom, blindtest, images }
+    this.timers = timers;
+    this.now = now;
+    this.rnd = rnd;
+    this.listeners = [];
+    this.players = new Map(); // id -> player
+    this.mode = 'solo';
+    this.teams = TEAM_PRESETS.slice(0, 2).map((t, i) => ({ id: 't' + i, ...t }));
+    this.autoAdvance = true;
+    this.choiceCounts = { ...CHOICES_BY_LEVEL };
+    this.buzzDelays = { ...BUZZ_DELAYS };
+    this.themesOff = new Set(); // thèmes de culture générale écartés par l'animateur
+    this.rounds = this.defaultRounds();
+    this.used = new Set();
+    this.resetRun();
+  }
+
+  // ---------- Abonnements ----------
+  onChange(fn) { this.listeners.push(fn); }
+  changed(event) { for (const fn of this.listeners) fn(event); }
+
+  // ---------- Configuration ----------
+  availability() {
+    const c = this.content;
+    return {
+      culture: c.questions.length > 0,
+      zoom: c.zoom.length >= 2,
+      images: c.images.length >= 2,
+      blindtest: c.blindtest.length >= 2,
+      buzzer: c.blindtest.length >= 1 || c.zoom.length >= 1 || c.images.length >= 1,
+    };
+  }
+
+  themes() {
+    const set = new Set(this.content.questions.map((q) => q.theme));
+    return [...set].sort((a, b) => a.localeCompare(b, 'fr'));
+  }
+
+  defaultRounds() {
+    const av = this.availability();
+    const r = [{ type: 'culture', count: 8, theme: '' }];
+    if (av.zoom) r.push({ type: 'zoom', count: 6, theme: '' });
+    if (av.blindtest) r.push({ type: 'blindtest', count: 8, theme: '' });
+    if (av.buzzer) r.push({ type: 'buzzer', count: 6, theme: '', source: av.blindtest ? 'blindtest' : 'zoom' });
+    if (av.images) r.push({ type: 'images', count: 6, theme: '' });
+    r.push({ type: 'culture', count: 8, theme: 'Noël' });
+    return r;
+  }
+
+  setConfig({ mode, teamCount, teamNames, rounds, autoAdvance, choiceCounts, buzzDelays, themesOff } = {}) {
+    if (this.phase !== 'lobby') throw new Error('La configuration se change avant de lancer la partie.');
+    if (mode === 'solo' || mode === 'equipes') this.mode = mode;
+    if (Number.isInteger(teamCount) && teamCount >= 2 && teamCount <= 4) {
+      this.teams = TEAM_PRESETS.slice(0, teamCount).map((t, i) => ({ id: 't' + i, ...t, name: (this.teams[i] && this.teams[i].name) || t.name }));
+      for (const p of this.players.values()) if (!this.teams.some((t) => t.id === p.team)) p.team = this.smallestTeam();
+    }
+    if (Array.isArray(teamNames)) teamNames.forEach((n, i) => { const c = cleanName(n); if (c && this.teams[i]) this.teams[i].name = c; });
+    if (typeof autoAdvance === 'boolean') this.autoAdvance = autoAdvance;
+    if (choiceCounts && typeof choiceCounts === 'object') {
+      for (const lv of LEVELS) {
+        const n = parseInt(choiceCounts[lv], 10);
+        if (n >= 2 && n <= 8) this.choiceCounts[lv] = n;
+      }
+    }
+    if (Array.isArray(themesOff)) {
+      const all = this.themes();
+      const off = themesOff.filter((t) => all.includes(t));
+      if (off.length >= all.length) throw new Error('Garde au moins un thème.');
+      this.themesOff = new Set(off);
+    }
+    if (buzzDelays && typeof buzzDelays === 'object') {
+      for (const lv of LEVELS) {
+        const n = Number(buzzDelays[lv]);
+        if (Number.isFinite(n) && n >= 0 && n <= 15) this.buzzDelays[lv] = n;
+      }
+    }
+    if (Array.isArray(rounds)) {
+      const av = this.availability();
+      const clean = rounds
+        .filter((r) => r && ROUND_TYPES[r.type] && av[r.type])
+        .map((r) => {
+          const out = { type: r.type, count: Math.max(1, Math.min(30, parseInt(r.count, 10) || 5)), theme: typeof r.theme === 'string' ? r.theme.slice(0, 40) : '' };
+          if (r.type === 'buzzer') {
+            const ok = Object.keys(BUZZER_SOURCES).filter((k) => this.content[k].length >= 1);
+            out.source = ok.includes(r.source) ? r.source : ok[0];
+          }
+          return out;
+        })
+        .slice(0, 12);
+      if (!clean.length) throw new Error('Il faut au moins une manche.');
+      this.rounds = clean;
+    }
+    if (this.mode === 'equipes') for (const p of this.players.values()) if (!p.team) p.team = this.smallestTeam();
+    this.changed('config');
+  }
+
+  smallestTeam() {
+    const counts = new Map(this.teams.map((t) => [t.id, 0]));
+    for (const p of this.players.values()) if (counts.has(p.team)) counts.set(p.team, counts.get(p.team) + 1);
+    let best = this.teams[0].id;
+    for (const [id, n] of counts) if (n < counts.get(best)) best = id;
+    return best;
+  }
+
+  // ---------- Joueurs ----------
+  join({ token, name, avatar, level, team }) {
+    let p = token && [...this.players.values()].find((x) => x.token === token);
+    if (p) {
+      p.connected = true;
+      this.changed('players');
+      return p;
+    }
+    const n = cleanName(name);
+    if (!n) throw new Error('Choisis un prénom.');
+    if ([...this.players.values()].some((x) => x.name.toLowerCase() === n.toLowerCase())) throw new Error('Ce prénom est déjà pris : ajoute une initiale.');
+    if (this.players.size >= 40) throw new Error('La partie est complète (40 joueurs).');
+    p = {
+      id: uid(8),
+      token: uid(24),
+      name: n,
+      avatar: AVATARS.includes(avatar) ? avatar : AVATARS[this.players.size % AVATARS.length],
+      level: LEVELS.includes(level) ? level : 'adulte',
+      team: null,
+      score: 0,
+      connected: true,
+      joinedAt: this.now(),
+    };
+    if (this.mode === 'equipes') p.team = this.teams.some((t) => t.id === team) ? team : this.smallestTeam();
+    this.players.set(p.id, p);
+    this.changed('players');
+    return p;
+  }
+
+  disconnect(id) {
+    const p = this.players.get(id);
+    if (!p) return;
+    p.connected = false;
+    this.changed('players');
+    this.checkAllAnswered();
+  }
+
+  updatePlayer(id, patch = {}) {
+    const p = this.players.get(id);
+    if (!p) throw new Error('Joueur introuvable.');
+    if (patch.name !== undefined) {
+      const n = cleanName(patch.name);
+      if (!n) throw new Error('Prénom vide.');
+      if ([...this.players.values()].some((x) => x.id !== id && x.name.toLowerCase() === n.toLowerCase())) throw new Error('Ce prénom est déjà pris.');
+      p.name = n;
+    }
+    if (patch.avatar !== undefined && AVATARS.includes(patch.avatar)) p.avatar = patch.avatar;
+    if (patch.level !== undefined && LEVELS.includes(patch.level)) {
+      if (this.phase === 'question') throw new Error('Change le niveau entre deux questions.');
+      p.level = patch.level;
+    }
+    if (patch.team !== undefined && this.teams.some((t) => t.id === patch.team)) p.team = patch.team;
+    if (Number.isFinite(patch.scoreDelta)) p.score = Math.max(0, p.score + Math.round(patch.scoreDelta));
+    this.changed('players');
+    return p;
+  }
+
+  kick(id) {
+    this.players.delete(id);
+    if (this.current) delete this.current.answers[id];
+    this.changed('players');
+    this.checkAllAnswered();
+  }
+
+  activePlayers() {
+    return [...this.players.values()].filter((p) => p.connected);
+  }
+
+  // ---------- Déroulement ----------
+  resetRun() {
+    this.clearTimer();
+    this.phase = 'lobby'; // lobby | intro | question | reveal | scores | final
+    this.roundIndex = -1;
+    this.questionIndex = -1;
+    this.current = null;
+    this.paused = false;
+    this.pausedRemaining = null;
+    this.phaseEndsAt = null;
+    this.history = [];
+  }
+
+  start() {
+    if (this.phase !== 'lobby') throw new Error('La partie est déjà lancée.');
+    if (this.activePlayers().length === 0) throw new Error('Aucun joueur connecté.');
+    for (const p of this.players.values()) p.score = 0;
+    this.roundIndex = -1;
+    this.nextRound();
+  }
+
+  backToLobby() {
+    this.resetRun();
+    for (const p of this.players.values()) p.score = 0;
+    this.changed('phase');
+  }
+
+  nextRound() {
+    this.roundIndex++;
+    if (this.roundIndex >= this.rounds.length) return this.finish();
+    this.questionIndex = -1;
+    this.current = null;
+    this.setPhase('intro', INTRO_MS);
+  }
+
+  finish() {
+    this.current = null;
+    this.setPhase('final', null);
+  }
+
+  // Avance d'une étape (bouton « Suivant » de l'animateur ou fin de minuterie).
+  next() {
+    if (this.paused) return;
+    switch (this.phase) {
+      case 'intro': return this.nextQuestion();
+      case 'question':
+        if (this.current && this.current.buzz && this.current.buzz.current) return undefined; // on attend le verdict
+        return this.closeQuestion();
+      case 'reveal': {
+        const round = this.rounds[this.roundIndex];
+        const last = this.questionIndex + 1 >= round.count || !this.current || this.current.lastAvailable;
+        if (last) return this.setPhase('scores', SCORES_MS);
+        return this.nextQuestion();
+      }
+      case 'scores': return this.nextRound();
+      default: return undefined;
+    }
+  }
+
+  skipRound() {
+    if (this.phase === 'lobby' || this.phase === 'final') return;
+    this.paused = false;
+    this.clearTimer();
+    this.setPhase('scores', SCORES_MS);
+  }
+
+  endGame() {
+    if (this.phase === 'lobby') return;
+    this.paused = false;
+    this.finish();
+  }
+
+  nextQuestion() {
+    const round = this.rounds[this.roundIndex];
+    this.questionIndex++;
+    const q = this.buildQuestion(round);
+    if (!q) {
+      // Plus rien de disponible pour cette manche : on passe aux scores.
+      this.questionIndex--;
+      return this.setPhase('scores', SCORES_MS);
+    }
+    this.current = q;
+    this.setPhase('question', round.durationOverride || ROUND_TYPES[round.type].duration * 1000);
+    q.startedAt = this.now();
+    q.duration = this.phaseEndsAt - q.startedAt;
+  }
+
+  closeQuestion() {
+    const q = this.current;
+    if (!q || q.closed) return;
+    q.closed = true;
+    // Les joueurs qui n'ont pas répondu ne gagnent rien.
+    this.history.push({ round: this.roundIndex, index: this.questionIndex, type: q.type });
+    // Un peu plus de temps quand il y a une anecdote à lire.
+    const hasInfo = Object.values(q.variants).some((v) => v.info);
+    this.setPhase('reveal', REVEAL_MS + (hasInfo ? 4000 : 0));
+  }
+
+  levelsInPlay() {
+    const present = new Set(this.activePlayers().map((p) => p.level));
+    const lv = LEVELS.filter((l) => present.has(l));
+    return lv.length ? lv : ['adulte'];
+  }
+
+  pick(list, filter) {
+    let pool = list.filter((x) => !this.used.has(x.id) && filter(x));
+    if (!pool.length) {
+      // Tout a été joué : on autorise les répétitions plutôt que de bloquer.
+      const all = list.filter(filter);
+      if (!all.length) return null;
+      for (const x of all) this.used.delete(x.id);
+      pool = all;
+    }
+    const x = pool[Math.floor(this.rnd() * pool.length)];
+    this.used.add(x.id);
+    return x;
+  }
+
+  buildQuestion(round) {
+    const levels = this.levelsInPlay();
+    const base = { id: uid(6), type: round.type, answers: {}, closed: false, lastAvailable: false };
+
+    if (round.type === 'culture') {
+      const variants = {};
+      for (const level of levels) {
+        // Un thème choisi pour la manche l'emporte ; sinon on respecte les thèmes écartés.
+        const allowed = (x) => (round.theme ? x.theme === round.theme : !this.themesOff.has(x.theme));
+        let q = this.pick(this.content.questions, (x) => x.level === level && allowed(x));
+        // Repli : même niveau dans les thèmes autorisés, puis niveau voisin.
+        if (!q && round.theme) q = this.pick(this.content.questions, (x) => x.level === level && !this.themesOff.has(x.theme));
+        if (!q) q = this.pick(this.content.questions, allowed);
+        if (!q) continue;
+        // Autant de propositions que le niveau en demande (dans la limite de celles écrites).
+        const wrong = shuffle(q.choices.map((_, i) => i).filter((i) => i !== q.answer), this.rnd);
+        const order = shuffle([q.answer, ...wrong.slice(0, Math.max(1, this.choiceCounts[level] - 1))], this.rnd);
+        variants[level] = {
+          qid: q.id,
+          theme: q.theme,
+          text: q.q,
+          choices: order.map((i) => q.choices[i]),
+          correct: order.indexOf(q.answer),
+          info: q.info || '',
+          infoType: q.infoType || 'saviez-vous',
+        };
+      }
+      if (!Object.keys(variants).length) return null;
+      return { ...base, variants };
+    }
+
+    if (round.type === 'buzzer') {
+      const source = round.source || 'blindtest';
+      const item = this.pick(this.content[source], (x) => !round.theme || x.theme === round.theme)
+        || this.pick(this.content[source], () => true);
+      if (!item) return null;
+      const variants = {};
+      for (const level of levels) variants[level] = { qid: item.id, theme: item.theme || '', text: this.promptFor(source), choices: [], correct: null, info: '' };
+      return {
+        ...base,
+        source,
+        media: { kind: source, emoji: item.emoji, src: item.src, start: item.start },
+        answerLabel: item.answer,
+        variants,
+        buzz: { current: null, at: null, excluded: [] },
+      };
+    }
+
+    const list = this.content[round.type];
+    const filter = (x) => !round.theme || x.theme === round.theme;
+    const item = this.pick(list, filter);
+    if (!item) return null;
+    const others = shuffle(list.filter((x) => x.id !== item.id && x.answer !== item.answer), this.rnd);
+    const variants = {};
+    for (const level of levels) {
+      const n = Math.min(this.choiceCounts[level], others.length + 1);
+      const wrong = this.pickDistractors(item, others, level, n - 1);
+      const choices = shuffle([item.answer, ...wrong], this.rnd);
+      variants[level] = { qid: item.id, theme: item.theme || '', text: this.promptFor(round.type), choices, correct: choices.indexOf(item.answer), info: '' };
+    }
+    return { ...base, media: { kind: round.type, emoji: item.emoji, src: item.src, start: item.start }, answerLabel: item.answer, variants };
+  }
+
+  // Pour les plus jeunes, on prend des leurres « faciles » (niveau adulte de préférence, donc éloignés).
+  pickDistractors(item, others, level, n) {
+    const uniq = [];
+    const seen = new Set([item.answer]);
+    const ordered = level === 'enfant' && item.level
+      ? others.slice().sort((a, b) => (a.level === item.level) - (b.level === item.level))
+      : others;
+    for (const o of ordered) {
+      if (uniq.length >= n) break;
+      if (seen.has(o.answer)) continue;
+      seen.add(o.answer);
+      uniq.push(o.answer);
+    }
+    return uniq;
+  }
+
+  promptFor(type) {
+    if (type === 'blindtest') return 'Quel est ce morceau ?';
+    if (type === 'images') return 'Qu’est-ce que c’est ?';
+    return 'Qu’est-ce qui se cache derrière le flou ?';
+  }
+
+  answer(playerId, choice) {
+    const p = this.players.get(playerId);
+    const q = this.current;
+    if (!p || !q || this.phase !== 'question' || this.paused) return { ok: false, reason: 'closed' };
+    if (q.type === 'buzzer') return { ok: false, reason: 'invalid' };
+    if (q.answers[playerId]) return { ok: false, reason: 'already' };
+    const v = q.variants[p.level] || q.variants[Object.keys(q.variants)[0]];
+    if (!Number.isInteger(choice) || choice < 0 || choice >= v.choices.length) return { ok: false, reason: 'invalid' };
+    const elapsed = Math.max(0, this.now() - q.startedAt);
+    const remaining = Math.max(0, q.duration - elapsed);
+    const correct = choice === v.correct;
+    const points = correct ? Math.round(POINTS_BASE + POINTS_SPEED * (remaining / q.duration)) : 0;
+    q.answers[playerId] = { choice, correct, points, ms: elapsed, level: p.level };
+    p.score += points;
+    this.changed('answer');
+    this.checkAllAnswered();
+    return { ok: true };
+  }
+
+  checkAllAnswered() {
+    const q = this.current;
+    if (this.phase !== 'question' || !q || this.paused) return;
+    const active = this.activePlayers();
+    if (q.type === 'buzzer') {
+      if (!q.buzz.current && active.length && active.every((p) => q.buzz.excluded.includes(p.id))) {
+        this.clearTimer();
+        this.phaseEndsAt = this.now() + 800;
+        this.timer = this.timers.setTimeout(() => this.closeQuestion(), 800);
+        this.changed('phase');
+      }
+      return;
+    }
+    if (active.length && active.every((p) => q.answers[p.id])) {
+      // Petite respiration avant la révélation, pour le suspense.
+      this.clearTimer();
+      this.phaseEndsAt = this.now() + 1200;
+      this.timer = this.timers.setTimeout(() => this.closeQuestion(), 1200);
+      this.changed('phase');
+    }
+  }
+
+  setAutoAdvance(on) {
+    this.autoAdvance = !!on;
+    // Si on repasse en automatique pendant un écran figé, on relance l'enchaînement.
+    if (this.autoAdvance && !this.paused && !this.phaseEndsAt && ['reveal', 'scores'].includes(this.phase)) {
+      const ms = this.phase === 'reveal' ? REVEAL_MS : SCORES_MS;
+      this.phaseEndsAt = this.now() + ms;
+      this.timer = this.timers.setTimeout(() => this.next(), ms);
+    }
+    this.changed('config');
+  }
+
+  // Identifiants des questions affichées (pour les signaler).
+  currentIds() {
+    const q = this.current;
+    if (!q) return [];
+    return [...new Set(Object.values(q.variants).map((v) => v.qid))];
+  }
+
+  // ---------- Manche Buzzer ----------
+  buzzUnlockAt(level) {
+    const q = this.current;
+    return q.startedAt + (this.buzzDelays[level] || 0) * 1000;
+  }
+
+  buzz(playerId) {
+    const p = this.players.get(playerId);
+    const q = this.current;
+    if (!p || !q || q.type !== 'buzzer' || this.phase !== 'question' || this.paused) return { ok: false, reason: 'closed' };
+    if (q.buzz.current) return { ok: false, reason: 'taken' };
+    if (q.buzz.excluded.includes(playerId)) return { ok: false, reason: 'excluded' };
+    if (this.now() < this.buzzUnlockAt(p.level)) return { ok: false, reason: 'early' };
+    q.buzz.current = playerId;
+    q.buzz.at = this.now();
+    // On fige le chrono pendant que le joueur répond.
+    q.buzz.frozenRemaining = this.phaseEndsAt ? Math.max(0, this.phaseEndsAt - this.now()) : 0;
+    this.clearTimer();
+    this.phaseEndsAt = null;
+    this.changed('buzz');
+    return { ok: true };
+  }
+
+  judge(ok) {
+    const q = this.current;
+    if (!q || q.type !== 'buzzer' || this.phase !== 'question' || !q.buzz.current) throw new Error('Personne n’a buzzé.');
+    const id = q.buzz.current;
+    const p = this.players.get(id);
+    const remaining = q.buzz.frozenRemaining || 0;
+    q.buzz.current = null;
+    if (ok) {
+      const points = Math.round(POINTS_BASE + POINTS_SPEED * (remaining / q.duration));
+      q.answers[id] = { choice: null, correct: true, points, ms: q.buzz.at - q.startedAt, level: p ? p.level : 'adulte' };
+      if (p) p.score += points;
+      return this.closeQuestion();
+    }
+    q.answers[id] = { choice: null, correct: false, points: 0, ms: q.buzz.at - q.startedAt, level: p ? p.level : 'adulte' };
+    q.buzz.excluded.push(id);
+    // Le chrono repart là où il s'était arrêté ; le temps passé à répondre ne compte pas.
+    q.startedAt += this.now() - q.buzz.at;
+    this.phaseEndsAt = this.now() + remaining;
+    this.timer = this.timers.setTimeout(() => this.next(), remaining);
+    this.changed('buzz');
+    this.checkAllAnswered();
+    return undefined;
+  }
+
+  pause() {
+    if (this.paused || !['intro', 'question', 'reveal', 'scores'].includes(this.phase)) return;
+    this.paused = true;
+    const q = this.current;
+    if (this.phase === 'question' && q && q.buzz && q.buzz.current) return; // déjà figé : l'animateur tranche d'abord
+    this.pausedRemaining = this.phaseEndsAt ? Math.max(0, this.phaseEndsAt - this.now()) : null;
+    this.clearTimer();
+    this.changed('phase');
+  }
+
+  resume() {
+    if (!this.paused) return;
+    this.paused = false;
+    const rem = this.pausedRemaining;
+    this.pausedRemaining = null;
+    if (this.phase === 'question' && this.current) {
+      // On décale le départ pour que les points de vitesse restent justes.
+      const elapsedBefore = this.current.duration - (rem || 0);
+      this.current.startedAt = this.now() - elapsedBefore;
+    }
+    if (rem !== null && (this.autoAdvance || this.phase === 'question' || this.phase === 'intro')) {
+      this.phaseEndsAt = this.now() + rem;
+      this.timer = this.timers.setTimeout(() => this.next(), rem);
+    } else {
+      this.phaseEndsAt = null;
+    }
+    this.changed('phase');
+  }
+
+  setPhase(phase, ms) {
+    this.clearTimer();
+    this.phase = phase;
+    // La question et l'intro avancent toujours seules ; le reste suit le mode automatique.
+    const timed = ms && (phase === 'question' || phase === 'intro' || this.autoAdvance);
+    this.phaseEndsAt = timed ? this.now() + ms : null;
+    if (timed) this.timer = this.timers.setTimeout(() => this.next(), ms);
+    this.changed('phase');
+  }
+
+  clearTimer() {
+    if (this.timer) this.timers.clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  // ---------- Classements ----------
+  ranking() {
+    const players = [...this.players.values()]
+      .map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, level: p.level, team: p.team, score: p.score, connected: p.connected }))
+      .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, 'fr'));
+    let rank = 0;
+    let prev = null;
+    players.forEach((p, i) => { if (p.score !== prev) { rank = i + 1; prev = p.score; } p.rank = rank; });
+    let teams = [];
+    if (this.mode === 'equipes') {
+      teams = this.teams.map((t) => {
+        const members = players.filter((p) => p.team === t.id);
+        // Moyenne des membres : une équipe nombreuse n'est pas avantagée.
+        const score = members.length ? Math.round(members.reduce((s, p) => s + p.score, 0) / members.length) : 0;
+        return { ...t, score, members: members.length };
+      }).sort((a, b) => b.score - a.score);
+    }
+    return { players, teams };
+  }
+
+  // ---------- Vues ----------
+  timing() {
+    return {
+      phaseEndsAt: this.phaseEndsAt,
+      serverNow: this.now(),
+      paused: this.paused,
+      pausedRemaining: this.pausedRemaining,
+    };
+  }
+
+  roundInfo() {
+    const r = this.rounds[this.roundIndex];
+    if (!r) return null;
+    return {
+      index: this.roundIndex,
+      total: this.rounds.length,
+      type: r.type,
+      label: ROUND_TYPES[r.type].label,
+      icon: ROUND_TYPES[r.type].icon,
+      theme: r.theme,
+      count: r.count,
+      question: this.questionIndex + 1,
+    };
+  }
+
+  questionResults() {
+    const q = this.current;
+    if (!q) return [];
+    return Object.entries(q.answers)
+      .map(([id, a]) => {
+        const p = this.players.get(id);
+        return p ? { id, name: p.name, avatar: p.avatar, level: a.level, correct: a.correct, points: a.points, ms: a.ms } : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.points - a.points || a.ms - b.ms);
+  }
+
+  // Vue publique pour la télé : jamais la bonne réponse avant la révélation.
+  tvView() {
+    const q = this.current;
+    const reveal = this.phase === 'reveal';
+    let question = null;
+    if (q && (this.phase === 'question' || reveal)) {
+      question = {
+        id: q.id,
+        type: q.type,
+        media: q.media || null,
+        answerLabel: reveal ? q.answerLabel || null : null,
+        variants: Object.fromEntries(Object.entries(q.variants).map(([lv, v]) => [lv, {
+          theme: v.theme,
+          text: v.text,
+          choices: v.choices,
+          correct: reveal ? v.correct : null,
+          info: reveal ? v.info : '',
+          infoType: v.infoType || 'saviez-vous',
+        }])),
+        answered: Object.keys(q.answers),
+        results: reveal ? this.questionResults() : null,
+        buzz: q.buzz ? this.buzzView(q) : null,
+      };
+    }
+    return {
+      phase: this.phase,
+      mode: this.mode,
+      round: this.roundInfo(),
+      rounds: this.rounds.map((r) => ({ ...r, label: ROUND_TYPES[r.type].label, icon: ROUND_TYPES[r.type].icon })),
+      question,
+      ranking: this.ranking(),
+      teams: this.teams,
+      autoAdvance: this.autoAdvance,
+      choiceCounts: this.choiceCounts,
+      buzzDelays: this.buzzDelays,
+      themesOff: [...this.themesOff],
+      ...this.timing(),
+    };
+  }
+
+  buzzView(q) {
+    const cur = q.buzz.current && this.players.get(q.buzz.current);
+    return {
+      current: cur ? { id: cur.id, name: cur.name, avatar: cur.avatar } : null,
+      excluded: q.buzz.excluded.slice(),
+      source: q.source,
+    };
+  }
+
+  playerView(id) {
+    const p = this.players.get(id);
+    if (!p) return null;
+    const q = this.current;
+    const reveal = this.phase === 'reveal';
+    let question = null;
+    if (q && (this.phase === 'question' || reveal)) {
+      const v = q.variants[p.level] || q.variants[Object.keys(q.variants)[0]];
+      const a = q.answers[id];
+      question = {
+        id: q.id,
+        type: q.type,
+        text: v.text,
+        theme: v.theme,
+        choices: v.choices,
+        myAnswer: a ? a.choice : null,
+        correct: reveal ? v.correct : null,
+        points: reveal && a ? a.points : null,
+        info: reveal ? v.info : '',
+        infoType: v.infoType || 'saviez-vous',
+        answerLabel: reveal ? q.answerLabel || null : null,
+      };
+      if (q.buzz) {
+        question.buzz = {
+          ...this.buzzView(q),
+          unlockAt: this.buzzUnlockAt(p.level),
+          excludedMe: q.buzz.excluded.includes(id),
+          mine: q.buzz.current === id,
+        };
+        if (reveal && a) question.points = a.points;
+      }
+    }
+    const ranking = this.ranking();
+    const me = ranking.players.find((x) => x.id === id);
+    return {
+      phase: this.phase,
+      mode: this.mode,
+      me: { id: p.id, name: p.name, avatar: p.avatar, level: p.level, team: p.team, score: p.score, rank: me ? me.rank : null, of: ranking.players.length },
+      teams: this.teams,
+      team: ranking.teams.find((t) => t.id === p.team) || null,
+      round: this.roundInfo(),
+      question,
+      ...this.timing(),
+    };
+  }
+
+  adminView() {
+    const q = this.current;
+    return {
+      ...this.tvView(),
+      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, level: p.level, team: p.team, score: p.score, connected: p.connected, answered: !!(q && q.answers[p.id]) })),
+      availability: this.availability(),
+      themes: this.themes(),
+      counts: {
+        questions: this.content.questions.length,
+        zoom: this.content.zoom.length,
+        images: this.content.images.length,
+        blindtest: this.content.blindtest.length,
+        mediaThemes: {
+          images: [...new Set(this.content.images.map((x) => x.theme).filter(Boolean))],
+          blindtest: [...new Set(this.content.blindtest.map((x) => x.theme).filter(Boolean))],
+        },
+      },
+      roundTypes: ROUND_TYPES,
+      // L'animateur voit la bonne réponse pendant la question.
+      solution: q && this.phase === 'question' ? (q.answerLabel || Object.fromEntries(Object.entries(q.variants).map(([lv, v]) => [lv, v.choices[v.correct]]))) : null,
+    };
+  }
+}
+
+module.exports = { Game, LEVELS, LEVEL_LABELS, LEVEL_ICONS, ROUND_TYPES, BUZZER_SOURCES, BUZZ_DELAYS, AVATARS, TEAM_PRESETS, CHOICES_BY_LEVEL, shuffle, cleanName };

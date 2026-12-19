@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buzzer — Télé</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔔</text></svg>">
+<link rel="stylesheet" href="/static/shared/base.css">
+<link rel="stylesheet" href="/static/tv/tv.css">
+</head>
+<body>
+<main id="stage" aria-live="polite"></main>
+
+<div id="pause" class="overlay hidden">
+  <div class="overlay-card"><div class="emoji big">⏸️</div><div class="overlay-title">Pause</div></div>
+</div>
+
+<div id="sound" class="overlay hidden">
+  <button class="overlay-card sound-btn" id="soundBtn" type="button">
+    <div class="emoji big">🔊</div>
+    <div class="overlay-title">Cliquer pour activer le son</div>
+    <div class="muted">Le navigateur l’exige une fois. Ensuite, mets la page en plein écran (F11).</div>
+  </button>
+</div>
+
+<div id="pinBox" class="overlay hidden">
+  <form class="overlay-card" id="pinForm">
+    <div class="overlay-title">Code animateur</div>
+    <p class="muted">Pour piloter la partie au clavier ou à la télécommande du PC.</p>
+    <input id="pinInput" inputmode="numeric" autocomplete="off" maxlength="8" aria-label="Code animateur">
+    <div class="pin-actions"><button type="button" id="pinCancel" class="btn ghost">Annuler</button><button class="btn">Valider</button></div>
+  </form>
+</div>
+
+<div id="keys" class="keys hidden">Espace : suivant · P : pause · S : lancer</div>
+
+<audio id="audio" preload="none"></audio>
+<script src="/static/socket.io.min.js"></script>
+<script src="/static/shared/common.js"></script>
+<script src="/static/tv/tv.js"></script>
+</body>
+</html>

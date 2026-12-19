@@ -1,0 +1,4 @@
+Dépose ici tes morceaux (mp3, m4a, ogg…), nommés « Artiste - Titre.mp3 ».
+Un sous-dossier = un thème (ex. Années 80/).
+Ils s'ajoutent à la playlist Deezer fournie.
+Puis : page animateur > Réglages > Recharger le contenu.

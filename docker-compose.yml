@@ -1,0 +1,16 @@
+# Buzzer sur le NAS Synology (Container Manager > Projet > Créer, en pointant sur ce dossier)
+services:
+  buzzer:
+    build: .
+    image: buzzer:latest
+    container_name: buzzer
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    environment:
+      # Code de la page animateur (4 à 8 chiffres) — à changer.
+      ADMIN_PIN: "1234"
+      TZ: Europe/Paris
+    volumes:
+      # Photos (images/), MP3 (blindtest/), questions perso (questions/) et réglages.
+      - ./data:/data

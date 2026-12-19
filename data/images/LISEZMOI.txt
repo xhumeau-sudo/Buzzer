@@ -1,0 +1,4 @@
+Dépose ici tes photos à deviner (jpg, png, webp).
+Le nom du fichier est la réponse : « Tour Eiffel.jpg ».
+Un sous-dossier = un thème (ex. Monuments/, Famille/).
+Puis : page animateur > Réglages > Recharger le contenu.

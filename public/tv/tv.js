@@ -1,0 +1,438 @@
+/* Buzzer — écran télé */
+(function () {
+  'use strict';
+  const { $, esc, LEVELS, LEVEL_ORDER, fmt } = Buzzer;
+
+  const stage = $('#stage');
+  const audio = $('#audio');
+  const socket = Buzzer.connect({ role: 'tv' });
+
+  let state = null;
+  let renderedKey = '';
+  let rafId = null;
+  let lastTick = null;
+  let soundOk = false;
+  let currentAudioSrc = null;
+
+  const joinUrl = location.origin + '/play';
+  const qrSrc = (text) => '/api/qr?text=' + encodeURIComponent(text);
+
+  // ---------- Son : le navigateur exige un clic avant de jouer de l'audio ----------
+  function askSound() {
+    if (soundOk) return;
+    $('#sound').classList.remove('hidden');
+  }
+  $('#soundBtn').addEventListener('click', () => {
+    Buzzer.audioUnlock();
+    audio.muted = true;
+    audio.play().catch(() => {}).finally(() => { audio.pause(); audio.muted = false; });
+    soundOk = true;
+    $('#sound').classList.add('hidden');
+    try { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); } catch { /* facultatif */ }
+    syncAudio();
+  });
+  askSound();
+
+  // ---------- Curseur masqué quand la souris ne bouge pas ----------
+  let idleTimer = null;
+  document.addEventListener('mousemove', () => {
+    document.body.classList.remove('idle');
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => document.body.classList.add('idle'), 2500);
+  });
+
+  // ---------- Pilotage au clavier (télécommande du PC) ----------
+  let pendingAction = null;
+  async function host(action) {
+    const pin = Buzzer.storage.get('tvpin');
+    if (!pin) return askPin(action);
+    const r = await Buzzer.emit(socket, 'host', { pin, action });
+    if (!r.ok && r.badPin) { Buzzer.storage.del('tvpin'); askPin(action, r.error); }
+    else if (!r.ok && r.error) Buzzer.toast(r.error);
+    return undefined;
+  }
+  function askPin(action, error) {
+    pendingAction = action;
+    $('#pinBox').classList.remove('hidden');
+    $('#pinInput').value = '';
+    $('#pinInput').focus();
+    if (error) Buzzer.toast(error);
+  }
+  $('#pinForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    Buzzer.storage.set('tvpin', $('#pinInput').value.trim());
+    $('#pinBox').classList.add('hidden');
+    if (pendingAction) host(pendingAction);
+    pendingAction = null;
+  });
+  $('#pinCancel').addEventListener('click', () => { $('#pinBox').classList.add('hidden'); pendingAction = null; });
+
+  document.addEventListener('keydown', (e) => {
+    if (!$('#pinBox').classList.contains('hidden')) { if (e.key === 'Escape') $('#pinCancel').click(); return; }
+    if (!state) return;
+    const k = e.key.toLowerCase();
+    if ([' ', 'enter', 'arrowright', 'pagedown', 'mediatracknext'].includes(k)) {
+      e.preventDefault();
+      host(state.phase === 'lobby' ? 'start' : 'next');
+    } else if (k === 'p' || k === 'mediaplaypause') {
+      host(state.paused ? 'resume' : 'pause');
+    } else if (k === 's' && state.phase === 'lobby') {
+      host('start');
+    } else if (k === 'o' || k === 'n') {
+      // Verdict de la manche Buzzer : O = bonne réponse, N = mauvaise.
+      if (state.question && state.question.buzz && state.question.buzz.current) host(k === 'o' ? 'judgeYes' : 'judgeNo');
+    } else if (k === '?' || k === 'h') {
+      $('#keys').classList.toggle('hidden');
+    }
+  });
+
+  // ---------- Réception de l'état ----------
+  socket.on('state', (s) => {
+    const prev = state;
+    Buzzer.syncClock(s);
+    state = s;
+    $('#pause').classList.toggle('hidden', !s.paused);
+    soundCues(prev, s);
+    render();
+    syncAudio();
+  });
+
+  function soundCues(prev, s) {
+    if (!prev) return;
+    if (s.phase !== prev.phase) {
+      if (s.phase === 'question') Buzzer.sfx.start();
+      if (s.phase === 'reveal') Buzzer.sfx.reveal();
+      if (s.phase === 'final') Buzzer.sfx.fanfare();
+    }
+    if (s.phase === 'lobby' && s.ranking.players.length > prev.ranking.players.length) Buzzer.sfx.join();
+    const pb = prev.question && prev.question.buzz;
+    const nb = s.question && s.question.buzz;
+    if (nb && nb.current && !(pb && pb.current)) { Buzzer.beep(220, 0.35, 'sawtooth', 0.2); }
+  }
+
+  // ---------- Rendu ----------
+  function keyOf(s) {
+    // On ne reconstruit l'écran que si son contenu change (le chrono, lui, est animé à part).
+    const q = s.question;
+    return JSON.stringify([
+      s.phase, s.round && s.round.index, s.round && s.round.question, q && q.id,
+      s.phase === 'lobby' ? [s.ranking.players.map((p) => [p.id, p.name, p.avatar, p.level, p.team, p.connected]), s.mode, s.teams, s.rounds, s.wifi] : null,
+      q ? [q.answered, q.buzz] : null,
+    ]);
+  }
+
+  function render() {
+    const k = keyOf(state);
+    if (k === renderedKey) return;
+    const sameQuestion = state.question && renderedKey && JSON.parse(renderedKey)[3] === state.question.id && JSON.parse(renderedKey)[0] === state.phase;
+    renderedKey = k;
+    if (sameQuestion && state.phase === 'question') { updateQuestionLive(); return; }
+    const screens = { lobby: renderLobby, intro: renderIntro, question: renderQuestion, reveal: renderQuestion, scores: renderScores, final: renderFinal };
+    stage.innerHTML = '';
+    const el = document.createElement('section');
+    el.className = 'screen';
+    stage.appendChild(el);
+    (screens[state.phase] || renderLobby)(el);
+    fitTexts();
+    loop();
+  }
+
+  function topbar(right = '') {
+    const r = state.round;
+    return `<header class="topbar">
+      <span class="brand">Buzzer</span>
+      ${r ? `<span class="pill">${esc(r.icon)} Manche ${r.index + 1}/${r.total} · ${esc(r.label)}</span>` : ''}
+      ${r && r.theme ? `<span class="pill">${esc(r.theme)}</span>` : ''}
+      <span class="spacer"></span>${right}
+    </header>`;
+  }
+
+  function chip(p) {
+    const lv = LEVELS[p.level] || LEVELS.adulte;
+    return `<div class="chip ${p.connected ? '' : 'off'}"><span class="emoji">${esc(p.avatar)}</span><span class="name">${esc(p.name)}</span><span class="lv emoji" title="${esc(lv.label)}">${lv.icon}</span></div>`;
+  }
+
+  function renderLobby(el) {
+    const players = state.ranking.players.slice().sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+    const n = players.filter((p) => p.connected).length;
+    let list;
+    if (state.mode === 'equipes') {
+      list = `<div class="teams-cols" style="grid-template-columns:repeat(${state.teams.length},1fr)">${state.teams.map((t) => `
+        <div class="team-col ${players.filter((p) => p.team === t.id).length > 6 || state.teams.length > 3 ? 'many' : ''} ${players.filter((p) => p.team === t.id).length > 10 ? 'huge' : ''}" style="--tc:${esc(t.color)}"><h3>${esc(t.name)} <span class="muted">· ${players.filter((p) => p.team === t.id).length}</span></h3>
+        <div class="members">${players.filter((p) => p.team === t.id).map(chip).join('')}</div></div>`).join('')}</div>`;
+    } else {
+      list = players.length ? `<div class="players-grid ${players.length > 24 ? 'many' : ''}">${players.map(chip).join('')}</div>` : '<div class="empty-hint">Scannez le QR code pour rejoindre la partie 📱</div>';
+    }
+    const wifi = state.wifi ? `<div class="wifi-row"><div class="qr"><img alt="" src="${qrSrc(state.wifi.qr)}"></div>
+      <div><b>1. D’abord le Wi-Fi</b><span>${esc(state.wifi.ssid)}</span></div></div>` : '';
+    el.innerHTML = `${topbar(`<span class="pill">${n} joueur${n > 1 ? 's' : ''}</span>`)}
+      <div class="lobby">
+        <div class="join-card ${state.wifi ? 'with-wifi' : ''}">
+          ${wifi}
+          <h2>${state.wifi ? '2. Puis rejoindre la partie' : 'Rejoindre la partie'}</h2>
+          <div class="qr main"><img alt="QR code pour rejoindre" src="${qrSrc(joinUrl)}"></div>
+          <div class="join-url">${esc(location.host)}/j</div>
+        </div>
+        <div class="lobby-main">
+          <h1 class="lobby-title brand">Le grand quiz</h1>
+          <p class="lobby-sub">Prends ton téléphone, choisis ton avatar et ton niveau !</p>
+          ${list}
+          <div class="rounds-row">${state.rounds.map((r, i) => `<span class="pill">${i + 1}. ${esc(r.icon)} ${esc(r.label)}${r.theme ? ' · ' + esc(r.theme) : ''}</span>`).join('')}</div>
+          <div class="waiting">En attente de l’animateur…</div>
+        </div>
+      </div>`;
+  }
+
+  function renderIntro(el) {
+    const r = state.round;
+    const src = r.type === 'buzzer' && state.rounds[r.index] && state.rounds[r.index].source;
+    const howto = {
+      culture: 'Chacun a une question à son niveau',
+      zoom: 'Devinez ce qui se cache derrière le flou',
+      images: 'La photo se dévoile petit à petit',
+      blindtest: 'Écoutez bien… et trouvez le morceau',
+      buzzer: 'Le premier qui buzze répond à voix haute !',
+    }[r.type];
+    el.innerHTML = `${topbar()}
+      <div class="center">
+        <div class="round-num">Manche ${r.index + 1} sur ${r.total}</div>
+        <div class="round-icon emoji">${esc(r.icon)}</div>
+        <h1 class="round-title">${esc(r.label)}</h1>
+        ${r.theme ? `<div class="round-theme">Thème : ${esc(r.theme)}</div>` : ''}
+        <div class="round-count">${r.count} question${r.count > 1 ? 's' : ''} · ${esc(howto)}${src ? ` (${{ blindtest: 'musique', zoom: 'zoom', images: 'photos' }[src]})` : ''}</div>
+      </div>`;
+  }
+
+  function timerHtml() {
+    return `<div class="timer" id="timer"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="44"/><circle class="bar" cx="50" cy="50" r="44" stroke-dasharray="276.5" stroke-dashoffset="0"/></svg><span></span></div>`;
+  }
+
+  function answeredHtml() {
+    const q = state.question;
+    if (state.phase !== 'question') return resultsHtml();
+    const byId = new Map(state.ranking.players.map((p) => [p.id, p]));
+    if (q.buzz) {
+      const ex = q.buzz.excluded.map((id) => byId.get(id)).filter(Boolean);
+      return `<div class="answered">${ex.length ? `<span class="lbl">Déjà raté :</span>${ex.map((p) => `<span class="emoji" title="${esc(p.name)}">${esc(p.avatar)}</span>`).join('')}` : q.buzz.current ? '' : '<span class="lbl">Appuyez sur votre buzzer !</span>'}</div>`;
+    }
+    const total = state.ranking.players.filter((p) => p.connected).length;
+    return `<div class="answered"><span class="lbl">${q.answered.length}/${total} ont répondu</span>${q.answered.map((id) => byId.get(id)).filter(Boolean).map((p) => `<span class="emoji" title="${esc(p.name)}">${esc(p.avatar)}</span>`).join('')}</div>`;
+  }
+
+  function resultsHtml() {
+    const res = (state.question.results || []).filter((r) => r.correct);
+    const total = (state.question.results || []).length;
+    if (state.question.buzz) {
+      return `<div class="results">${res.length ? `<span class="lbl">Trouvé par</span>${res.map((r) => `<span class="res first"><span class="emoji">${esc(r.avatar)}</span>${esc(r.name)} <b>+${fmt(r.points)}</b></span>`).join('')}` : '<span class="lbl">Personne n’a trouvé…</span>'}</div>`;
+    }
+    if (!res.length) return `<div class="results"><span class="lbl">Personne n’a trouvé ${total ? '😅' : ''}</span></div>`;
+    return `<div class="results"><span class="lbl">${res.length} bonne${res.length > 1 ? 's' : ''} réponse${res.length > 1 ? 's' : ''} :</span>${res.slice(0, 8).map((r, i) => `<span class="res ${i === 0 ? 'first' : ''}"><span class="emoji">${esc(r.avatar)}</span>${esc(r.name)} <b>+${fmt(r.points)}</b></span>`).join('')}${res.length > 8 ? `<span class="lbl">+${res.length - 8}</span>` : ''}</div>`;
+  }
+
+  function renderQuestion(el) {
+    const q = state.question;
+    const r = state.round;
+    const reveal = state.phase === 'reveal';
+    const head = topbar(`<span class="pill">Question ${r.question}/${r.count}</span>${reveal ? '' : timerHtml()}`);
+    if (q.media) return renderMediaQuestion(el, head, reveal);
+
+    const levels = LEVEL_ORDER.filter((lv) => q.variants[lv]);
+    const cols = levels.map((lv) => {
+      const v = q.variants[lv];
+      const two = v.choices.length > 4 || levels.length === 1;
+      return `<div class="col ${reveal ? 'revealed' : ''}" data-n="${v.choices.length}">
+        <div class="col-head"><span class="emoji">${LEVELS[lv].icon}</span>${esc(LEVELS[lv].plural)}<span class="theme">${esc(v.theme)}</span></div>
+        <h2 class="q-text fit">${esc(v.text)}</h2>
+        <div class="answers ${two ? 'two' : ''}">${v.choices.map((c, i) => `<div class="ans choice-${i % 8} ${reveal && i === v.correct ? 'good' : ''}"><span class="shape"></span><span class="fit-a">${esc(c)}</span>${reveal && i === v.correct ? '<span class="tick">✅</span>' : ''}</div>`).join('')}</div>
+        ${reveal && v.info ? `<div class="info">${Buzzer.infoHtml(v.info, v.infoType)}</div>` : ''}
+      </div>`;
+    }).join('');
+    el.innerHTML = `${head}<div class="q-wrap"><div class="cols" style="grid-template-columns:repeat(${levels.length},1fr)">${cols}</div><div id="live">${answeredHtml()}</div></div>`;
+  }
+
+  function mediaHtml(q, reveal) {
+    const m = q.media;
+    if (m.kind === 'zoom') return `<div class="zoom-emoji emoji" id="zoomEl">${esc(m.emoji)}</div>`;
+    if (m.kind === 'images') return `<img id="zoomEl" alt="" src="${esc(m.src)}">`;
+    return `<div class="eq ${reveal || (q.buzz && q.buzz.current) ? 'stopped' : ''}" id="eq"><i></i><i></i><i></i><i></i><i></i></div><div class="audio-error hidden" id="audioErr"></div>`;
+  }
+
+  function renderMediaQuestion(el, head, reveal) {
+    const q = state.question;
+    const v = q.variants[Object.keys(q.variants)[0]];
+    const buzz = q.buzz;
+    let side;
+    if (reveal) {
+      side = `<div class="answer-label">${esc(q.answerLabel || '')}</div>`;
+    } else if (buzz && buzz.current) {
+      side = `<div class="buzzed"><div class="emoji">${esc(buzz.current.avatar)}</div><div class="nm">${esc(buzz.current.name)}</div><div class="media-hint">a buzzé ! Réponds à voix haute…</div></div>`;
+    } else {
+      const counts = state.choiceCounts || {};
+      side = `<h2 class="media-prompt">${esc(v.text)}</h2><div class="media-hint">${buzz ? 'Buzzez sur votre téléphone ! Les plus jeunes peuvent buzzer en premier.' : `Réponds sur ton téléphone : ${LEVEL_ORDER.filter((lv) => q.variants[lv]).map((lv) => `${LEVELS[lv].icon} ${counts[lv] || ''} choix`).join(' · ')}`}</div>`;
+    }
+    el.innerHTML = `${head}<div class="q-wrap"><div class="media-q">
+      <div class="media-box ${reveal ? 'revealed' : ''}" id="mediaBox">${mediaHtml(q, reveal)}</div>
+      <div class="media-side">${side}<div id="live">${answeredHtml()}</div></div>
+    </div></div>`;
+  }
+
+  function updateQuestionLive() {
+    const live = $('#live');
+    if (!live) return render();
+    // Changement de buzz : on reconstruit le panneau de droite (qui a buzzé).
+    if (state.question.buzz) {
+      renderedKey = '';
+      const el = $('.screen');
+      el.innerHTML = '';
+      renderQuestion(el);
+      fitTexts();
+      renderedKey = keyOf(state);
+      return undefined;
+    }
+    live.innerHTML = answeredHtml();
+    return undefined;
+  }
+
+  function row(p, i, max, team) {
+    const pct = max ? Math.max(4, Math.round((p.score / max) * 100)) : 4;
+    return `<div class="row ${team ? 'team-row' : ''} ${p.rank === 1 ? 'top1' : ''}" style="animation-delay:${i * 70}ms;${team ? `--tc:${esc(p.color)}` : ''}">
+      <span class="fill" style="width:${pct}%;animation-delay:${i * 70}ms"></span>
+      <span class="rk">${p.rank || i + 1}</span>
+      <span class="emoji">${team ? '👥' : esc(p.avatar)}</span>
+      <span class="nm">${esc(p.name)}${team ? ` <span class="muted">(${p.members})</span>` : ''}</span>
+      <span class="sc">${fmt(p.score)}</span></div>`;
+  }
+
+  function renderScores(el) {
+    const { players, teams } = state.ranking;
+    const withTeams = state.mode === 'equipes' && teams.length;
+    const max = players.length ? players[0].score : 0;
+    const shown = players.slice(0, withTeams ? 9 : 10);
+    const tmax = teams.length ? teams[0].score : 0;
+    const last = state.round && state.round.index + 1 >= state.round.total;
+    el.innerHTML = `${topbar(`<span class="pill">${last ? 'Avant le podium…' : 'Classement'}</span>`)}
+      <div class="board ${withTeams ? 'with-teams' : ''}">
+        ${withTeams ? `<div><h2>Équipes</h2><div class="rows">${teams.map((t, i) => row({ ...t, rank: i + 1 }, i, tmax, true)).join('')}</div></div>` : ''}
+        <div><h2>${withTeams ? 'Joueurs' : 'Classement'}</h2><div class="rows">${shown.map((p, i) => row(p, i, max)).join('')}</div>
+        ${players.length > shown.length ? `<p class="muted" style="font-size:1.6rem">… et ${players.length - shown.length} autre${players.length - shown.length > 1 ? 's' : ''}</p>` : ''}</div>
+      </div>`;
+  }
+
+  function renderFinal(el) {
+    const { players, teams } = state.ranking;
+    const top = players.slice(0, 3);
+    const steps = top.map((p, i) => `<div class="step p${i + 1}"><div class="emoji">${esc(p.avatar)}</div><div class="nm">${esc(p.name)}</div><div class="sc">${fmt(p.score)} pts</div><div class="block">${i + 1}</div></div>`).join('');
+    const teamLine = state.mode === 'equipes' && teams.length
+      ? `<div class="final-teams">🏆 Équipe gagnante : <b style="color:${esc(teams[0].color)}">${esc(teams[0].name)}</b> (${fmt(teams[0].score)} pts de moyenne)</div>` : '';
+    el.innerHTML = `${topbar()}<h1 class="final-title brand">Bravo à tous !</h1>${teamLine}<div class="podium">${steps}</div>`;
+    confetti();
+  }
+
+  function confetti() {
+    const box = document.createElement('div');
+    box.className = 'confetti';
+    const colors = ['#f5c24c', '#e5484d', '#3e8ef7', '#30a46c', '#ffffff'];
+    for (let i = 0; i < 120; i++) {
+      const c = document.createElement('i');
+      c.style.left = Math.random() * 100 + 'vw';
+      c.style.background = colors[i % colors.length];
+      c.style.animationDuration = 3 + Math.random() * 3 + 's';
+      c.style.animationDelay = Math.random() * 2.5 + 's';
+      box.appendChild(c);
+    }
+    stage.appendChild(box);
+  }
+
+  // Réduit la police des textes trop longs pour qu'ils ne soient jamais coupés.
+  function fitTexts() {
+    for (const col of stage.querySelectorAll('.col')) {
+      const q = col.querySelector('.q-text');
+      const n = Number(col.dataset.n) || 4;
+      const levels = stage.querySelectorAll('.col').length;
+      let qs = levels === 1 ? 4.2 : levels === 2 ? 3.4 : 2.8;
+      let as = levels === 1 ? 2.6 : levels === 2 ? 2.2 : n > 4 ? 1.75 : 2;
+      col.style.setProperty('--qsize', qs + 'rem');
+      col.style.setProperty('--asize', as + 'rem');
+      let guard = 0;
+      while (col.scrollHeight > col.clientHeight + 1 && guard++ < 25) {
+        qs = Math.max(1.6, qs * 0.93);
+        as = Math.max(1.15, as * 0.95);
+        col.style.setProperty('--qsize', qs + 'rem');
+        col.style.setProperty('--asize', as + 'rem');
+        if (qs === 1.6 && as === 1.15) break;
+      }
+      if (q) q.title = q.textContent;
+    }
+  }
+  window.addEventListener('resize', () => { renderedKey = ''; if (state) render(); });
+
+  // ---------- Animation : chrono, flou progressif ----------
+  function loop() {
+    cancelAnimationFrame(rafId);
+    const step = () => {
+      if (!state) return;
+      const rem = Buzzer.remainingMs(state);
+      const q = state.question;
+      const timer = $('#timer');
+      if (timer && state.phase === 'question' && q) {
+        const total = state.round && ({ culture: 20, zoom: 20, images: 20, blindtest: 25, buzzer: 30 }[state.round.type] || 20) * 1000;
+        const frozen = q.buzz && q.buzz.current;
+        const ratio = rem == null ? 1 : Math.min(1, rem / total);
+        const secs = rem == null ? '' : Math.ceil(rem / 1000);
+        timer.querySelector('.bar').setAttribute('stroke-dashoffset', String(276.5 * (1 - ratio)));
+        timer.querySelector('span').textContent = frozen ? '⏸' : secs;
+        timer.classList.toggle('low', !frozen && rem != null && rem <= 5000);
+        if (!frozen && !state.paused && rem != null && rem <= 5000 && secs !== lastTick && secs > 0) { lastTick = secs; Buzzer.sfx.tick(); }
+        const z = $('#zoomEl');
+        if (z && !(frozen)) {
+          // Le flou diminue avec le temps : plus on attend, plus c'est facile (mais moins on gagne).
+          const blur = z.tagName === 'IMG' ? 40 * ratio : 30 * ratio;
+          const scale = z.tagName === 'IMG' ? 1 + 1.5 * ratio : 1 + 2.5 * ratio;
+          z.style.filter = `blur(${blur.toFixed(1)}px)`;
+          z.style.transform = `scale(${scale.toFixed(3)})`;
+        }
+      }
+      rafId = requestAnimationFrame(step);
+    };
+    rafId = requestAnimationFrame(step);
+  }
+
+  // ---------- Audio du blind test ----------
+  function syncAudio() {
+    if (!state) return;
+    const q = state.question;
+    const isAudio = q && q.media && q.media.kind === 'blindtest';
+    const shouldPlay = isAudio && state.phase === 'question' && !state.paused && !(q.buzz && q.buzz.current);
+    const keepDuringReveal = isAudio && state.phase === 'reveal';
+    if (!isAudio) {
+      if (!audio.paused) audio.pause();
+      currentAudioSrc = null;
+      return;
+    }
+    if (currentAudioSrc !== q.media.src) {
+      currentAudioSrc = q.media.src;
+      audio.src = q.media.src;
+      audio.currentTime = 0;
+      audio.dataset.seeked = '';
+      audio.load();
+    }
+    if (!soundOk) { askSound(); return; }
+    if (shouldPlay || keepDuringReveal) {
+      if (audio.paused) audio.play().catch(() => showAudioError('Le son est bloqué : clique une fois sur la page.'));
+    } else if (!audio.paused) {
+      audio.pause();
+    }
+  }
+  audio.addEventListener('loadedmetadata', () => {
+    // MP3 perso : on démarre vers le refrain plutôt qu'au tout début.
+    if (currentAudioSrc && currentAudioSrc.startsWith('/media/blindtest/') && !audio.dataset.seeked && audio.duration > 60) {
+      audio.dataset.seeked = '1';
+      audio.currentTime = audio.duration * (0.25 + Math.random() * 0.2);
+    }
+  });
+  audio.addEventListener('error', () => showAudioError('Extrait introuvable (Internet coupé ?). L’animateur peut passer la question.'));
+  function showAudioError(msg) {
+    const e = $('#audioErr');
+    if (e) { e.textContent = '⚠️ ' + msg; e.classList.remove('hidden'); }
+  }
+})();

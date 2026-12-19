@@ -1,0 +1,351 @@
+/* Buzzer — page animateur */
+(function () {
+  'use strict';
+  const { $, $$, esc, LEVELS, LEVEL_ORDER, fmt } = Buzzer;
+
+  const socket = Buzzer.connect({ role: 'admin' });
+  let state = null;
+  let tab = 'game';
+  let draft = null; // réglages en cours d'édition (non envoyés)
+  let dirty = false;
+  let rafId = null;
+  let keys = { game: '', players: '', setup: '' };
+
+  const PHASES = { lobby: 'Salle d’attente', intro: 'Annonce de la manche', question: 'Question en cours', reveal: 'Réponse affichée', scores: 'Classement', final: 'Podium final' };
+  const SOURCES = { blindtest: 'Musique', zoom: 'Zoom mystère', images: 'Photos' };
+
+  // ---------- Connexion ----------
+  async function login(pin, silent) {
+    const r = await Buzzer.emit(socket, 'login', { pin });
+    if (r.ok) {
+      Buzzer.storage.set('pin', pin);
+      $('#login').classList.add('hidden');
+      $('#main').classList.remove('hidden');
+    } else if (!silent) {
+      $('#loginErr').textContent = r.error || 'Connexion impossible.';
+    } else {
+      Buzzer.storage.del('pin');
+      $('#login').classList.remove('hidden');
+      $('#main').classList.add('hidden');
+    }
+  }
+  $('#loginForm').addEventListener('submit', (e) => { e.preventDefault(); login($('#pin').value.trim()); });
+  socket.on('connect', () => { const pin = Buzzer.storage.get('pin'); if (pin) login(pin, true); });
+
+  async function act(type, data) {
+    const r = await Buzzer.emit(socket, 'action', { type, data });
+    if (!r.ok) Buzzer.toast(r.error || 'Action impossible.');
+    return r.ok;
+  }
+
+  socket.on('state', (s) => {
+    Buzzer.syncClock(s);
+    state = s;
+    if (!draft || !dirty) draft = draftFrom(s);
+    render();
+  });
+
+  function draftFrom(s) {
+    return {
+      mode: s.mode,
+      teamCount: s.teams.length,
+      teamNames: s.teams.map((t) => t.name),
+      rounds: s.rounds.map((r) => ({ type: r.type, count: r.count, theme: r.theme || '', source: r.source || '' })),
+      autoAdvance: s.autoAdvance,
+      choiceCounts: { ...s.choiceCounts },
+      buzzDelays: { ...s.buzzDelays },
+      themesOff: (s.themesOff || []).slice(),
+    };
+  }
+
+  // ---------- Onglets ----------
+  $$('.tabs button').forEach((b) => b.addEventListener('click', () => {
+    tab = b.dataset.tab;
+    $$('.tabs button').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+    for (const t of ['game', 'players', 'setup']) $('#tab-' + t).classList.toggle('hidden', t !== tab);
+    render();
+  }));
+
+  function render() {
+    if (!state) return;
+    const n = state.players.filter((p) => p.connected).length;
+    $('#pcount').textContent = `(${n})`;
+    $('#phase').textContent = PHASES[state.phase] + (state.paused ? ' · en pause' : '');
+    if (tab === 'game') renderGame();
+    if (tab === 'players') renderPlayers();
+    if (tab === 'setup') renderSetup();
+  }
+
+  // ---------- Onglet Partie ----------
+  function renderGame() {
+    const s = state;
+    const q = s.question;
+    const key = JSON.stringify([s.phase, s.paused, s.round, q && q.id, q && q.answered.length, q && q.buzz, s.solution, s.players.length, s.players.filter((p) => p.connected).length, s.autoAdvance, s.rounds]);
+    if (key === keys.game) return;
+    keys.game = key;
+    const el = $('#tab-game');
+    const connected = s.players.filter((p) => p.connected).length;
+    let html = '';
+
+    if (s.phase === 'lobby') {
+      html += `<div class="card now">
+        <div class="title">${connected} joueur${connected > 1 ? 's' : ''} connecté${connected > 1 ? 's' : ''}</div>
+        <p class="hint">${s.rounds.length} manche${s.rounds.length > 1 ? 's' : ''} prévue${s.rounds.length > 1 ? 's' : ''} : ${s.rounds.map((r) => `${esc(r.icon)} ${esc(r.label)} (${r.count})`).join(' · ')}</p>
+        <button class="btn big" data-act="start" ${connected ? '' : 'disabled'}>▶ Lancer la partie</button>
+        ${connected ? '' : '<p class="hint">Les joueurs rejoignent en scannant le QR code affiché sur la télé.</p>'}
+      </div>`;
+    } else {
+      const r = s.round;
+      html += `<div class="card now">
+        ${r ? `<h3>Manche ${r.index + 1}/${r.total} · ${esc(r.icon)} ${esc(r.label)}${r.theme ? ' · ' + esc(r.theme) : ''}</h3>` : ''}
+        <div class="title">${esc(PHASES[s.phase])}${r && (s.phase === 'question' || s.phase === 'reveal') ? ` ${r.question}/${r.count}` : ''}</div>
+        <div class="progress ${s.phase === 'final' ? 'hidden' : ''}"><i id="prog"></i></div>`;
+      if (q && q.buzz && q.buzz.current && s.phase === 'question') {
+        html += `<div class="buzzcard"><div class="who">${esc(q.buzz.current.avatar)} ${esc(q.buzz.current.name)} a buzzé</div>
+          <div class="solution">Bonne réponse : <b>${esc(s.solution || '')}</b></div>
+          <div class="grid2"><button class="btn green big" data-act="judge" data-ok="1">✔ Bonne</button><button class="btn red big" data-act="judge" data-ok="0">✖ Fausse</button></div></div>`;
+      } else if (s.solution && s.phase === 'question') {
+        html += `<div class="solution">${typeof s.solution === 'string'
+          ? `Réponse : <b>${esc(s.solution)}</b>`
+          : LEVEL_ORDER.filter((lv) => s.solution[lv]).map((lv) => `<div>${LEVELS[lv].icon} <b>${esc(s.solution[lv])}</b></div>`).join('')}</div>`;
+      }
+      if (q && s.phase === 'question' && !q.buzz) html += `<p class="hint">${q.answered.length}/${connected} ont répondu</p>`;
+      if (q && (s.phase === 'question' || s.phase === 'reveal')) html += '<button class="btn ghost sm" data-act="flag" data-confirm="Signaler cette question ? Elle ne sera plus posée, et tu pourras la faire corriger.">🚩 Signaler cette question</button>';
+      if (s.phase !== 'final') {
+        const nextLabel = { intro: 'Commencer la manche', question: 'Afficher la réponse', reveal: 'Question suivante', scores: 'Manche suivante' }[s.phase];
+        const waitingVerdict = q && q.buzz && q.buzz.current && s.phase === 'question';
+        html += `<button class="btn big" data-act="next" ${s.paused || waitingVerdict ? 'disabled' : ''}>⏭ ${nextLabel}</button>
+          <div class="grid2">
+            <button class="btn ghost" data-act="${s.paused ? 'resume' : 'pause'}" ${waitingVerdict ? 'disabled' : ''}>${s.paused ? '▶ Reprendre' : '⏸ Pause'}</button>
+            <button class="btn ghost" data-act="skipRound">Passer la manche</button>
+          </div>`;
+      } else {
+        html += '<p class="hint">La partie est terminée : le podium est affiché sur la télé.</p>';
+      }
+      html += '</div>';
+      html += `<div class="card"><label class="check"><input type="checkbox" id="auto" ${s.autoAdvance ? 'checked' : ''}> Enchaîner automatiquement</label>
+        <p class="hint">Décoché : c’est toi qui passes à la suite après chaque réponse.</p>
+        <div class="grid2">
+          ${s.phase !== 'final' ? '<button class="btn ghost sm" data-act="endGame" data-confirm="Terminer la partie et afficher le podium ?">Terminer (podium)</button>' : '<span></span>'}
+          <button class="btn ghost sm" data-act="lobby" data-confirm="Revenir à la salle d’attente ? Les scores seront remis à zéro.">Nouvelle partie</button>
+        </div></div>`;
+    }
+    el.innerHTML = html;
+    progressLoop();
+  }
+
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
+    const type = b.dataset.act;
+    if (type === 'judge') act('judge', { ok: b.dataset.ok === '1' });
+    else if (type === 'player') act('player', { id: b.dataset.id, scoreDelta: Number(b.dataset.delta) });
+    else if (type === 'kick') act('kick', { id: b.dataset.id });
+    else if (type === 'flag') act('flag', {}).then((ok) => ok && Buzzer.toast('Question signalée : elle ne sera plus posée'));
+    else act(type, {});
+  });
+  document.addEventListener('change', (e) => {
+    if (e.target.id === 'auto') {
+      // Changeable en cours de partie : le serveur l'accepte hors salle d'attente via une action dédiée.
+      act('auto', { autoAdvance: e.target.checked });
+    }
+  });
+
+  const DUR = { intro: 5000, reveal: 8000, scores: 10000 };
+  const QDUR = { culture: 20, zoom: 20, images: 20, blindtest: 25, buzzer: 30 };
+  function progressLoop() {
+    cancelAnimationFrame(rafId);
+    const step = () => {
+      const bar = $('#prog');
+      if (!bar || !state || tab !== 'game') return;
+      const total = state.phase === 'question' && state.round ? QDUR[state.round.type] * 1000 : DUR[state.phase] || 1;
+      const rem = Buzzer.remainingMs(state);
+      bar.style.transform = `scaleX(${rem == null ? 0 : Math.min(1, rem / total)})`;
+      rafId = requestAnimationFrame(step);
+    };
+    rafId = requestAnimationFrame(step);
+  }
+
+  // ---------- Onglet Joueurs ----------
+  function renderPlayers() {
+    const s = state;
+    const key = JSON.stringify([s.players, s.mode, s.teams, s.phase]);
+    if (key === keys.players) return;
+    // Ne pas reconstruire la liste pendant qu'un menu déroulant est ouvert.
+    if (document.activeElement && document.activeElement.tagName === 'SELECT' && $('#tab-players').contains(document.activeElement)) return;
+    keys.players = key;
+    const el = $('#tab-players');
+    const teams = s.mode === 'equipes';
+    const list = s.players.slice().sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, 'fr'));
+    if (!list.length) { el.innerHTML = '<div class="card"><p class="hint">Aucun joueur pour l’instant. Ils rejoignent en scannant le QR code de la télé.</p></div>'; return; }
+    const byLevel = LEVEL_ORDER.map((lv) => `${LEVELS[lv].icon} ${list.filter((p) => p.level === lv).length}`).join(' · ');
+    el.innerHTML = `<p class="hint">${list.length} joueur${list.length > 1 ? 's' : ''} · ${byLevel}</p>` + list.map((p) => `
+      <div class="player ${p.connected ? '' : 'off'}">
+        <span class="av emoji">${esc(p.avatar)}</span>
+        <span class="nm">${esc(p.name)}<small><span class="dot"></span>${p.connected ? 'connecté' : 'déconnecté'}</small></span>
+        <span class="sc">${fmt(p.score)}</span>
+        <div class="tools ${teams ? '' : 'noteam'}">
+          <select data-id="${p.id}" data-field="level" aria-label="Niveau de ${esc(p.name)}">${LEVEL_ORDER.map((lv) => `<option value="${lv}" ${p.level === lv ? 'selected' : ''}>${LEVELS[lv].icon} ${LEVELS[lv].label}</option>`).join('')}</select>
+          ${teams ? `<select data-id="${p.id}" data-field="team" aria-label="Équipe de ${esc(p.name)}">${s.teams.map((t) => `<option value="${t.id}" ${p.team === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}
+          <button class="btn ghost sm icon" data-act="player" data-id="${p.id}" data-delta="-100" aria-label="Retirer 100 points à ${esc(p.name)}">−100</button>
+          <button class="btn ghost sm icon" data-act="player" data-id="${p.id}" data-delta="100" aria-label="Ajouter 100 points à ${esc(p.name)}">+100</button>
+          <button class="btn ghost sm icon" data-act="kick" data-id="${p.id}" data-confirm="Retirer ${esc(p.name)} de la partie ?" aria-label="Retirer ${esc(p.name)}">🗑</button>
+        </div>
+      </div>`).join('');
+  }
+  $('#tab-players').addEventListener('change', (e) => {
+    const sel = e.target.closest('select[data-field]');
+    if (!sel) return;
+    sel.blur();
+    act('player', { id: sel.dataset.id, [sel.dataset.field]: sel.value });
+  });
+
+  // ---------- Onglet Réglages ----------
+  function renderSetup() {
+    const s = state;
+    const key = JSON.stringify([draft, dirty, s.phase, s.availability, s.themes, s.counts, s.wifi, s.deezer]);
+    if (key === keys.setup) return;
+    // On évite de reconstruire le formulaire pendant la saisie.
+    const active = document.activeElement;
+    if (active && $('#tab-setup').contains(active) && ['INPUT', 'SELECT'].includes(active.tagName) && keys.setup) return;
+    keys.setup = key;
+    const el = $('#tab-setup');
+    const locked = s.phase !== 'lobby';
+    const d = draft;
+    const typeOptions = (cur) => Object.entries(s.roundTypes).map(([id, t]) => `<option value="${id}" ${id === cur ? 'selected' : ''} ${s.availability[id] ? '' : 'disabled'}>${t.icon} ${t.label}${s.availability[id] ? '' : ' (aucun contenu)'}</option>`).join('');
+    const themeOptions = (r) => {
+      let list = [];
+      if (r.type === 'culture') list = s.themes;
+      else if (r.type === 'images' || r.type === 'blindtest') list = s.counts.mediaThemes[r.type] || [];
+      else if (r.type === 'buzzer' && (r.source === 'images' || r.source === 'blindtest')) list = s.counts.mediaThemes[r.source] || [];
+      return `<option value="">Tous les thèmes</option>` + list.map((t) => `<option ${t === r.theme ? 'selected' : ''}>${esc(t)}</option>`).join('');
+    };
+    const dz = s.deezer || {};
+    const total = d.rounds.reduce((n, r) => n + (Number(r.count) || 0), 0);
+
+    el.innerHTML = `
+      ${locked ? '<div class="card"><p class="hint">🔒 Une partie est en cours : les réglages du jeu se modifient depuis la salle d’attente (onglet Partie → Nouvelle partie).</p></div>' : ''}
+      <fieldset class="card" ${locked ? 'disabled' : ''} style="border:1px solid var(--line);margin:0">
+        <h2>Mode de jeu</h2>
+        <div class="seg"><button type="button" data-mode="solo" aria-pressed="${d.mode === 'solo'}">Chacun pour soi</button><button type="button" data-mode="equipes" aria-pressed="${d.mode === 'equipes'}">Par équipes</button></div>
+        ${d.mode === 'equipes' ? `<label class="field">Nombre d’équipes<select id="teamCount">${[2, 3, 4].map((n) => `<option ${n === d.teamCount ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+          <div class="grid2">${Array.from({ length: d.teamCount }, (_, i) => `<input data-team="${i}" maxlength="16" value="${esc(d.teamNames[i] || '')}" aria-label="Nom de l’équipe ${i + 1}">`).join('')}</div>
+          <p class="hint">Le score d’une équipe est la moyenne de ses joueurs : une grande équipe n’est pas avantagée.</p>` : ''}
+
+        <h2 style="margin-top:8px">Manches <span class="hint">(${total} questions, environ ${Math.max(1, Math.round(total * 0.6))} min)</span></h2>
+        ${d.rounds.map((r, i) => `<div class="round">
+          <select data-r="${i}" data-k="type" aria-label="Type de la manche ${i + 1}">${typeOptions(r.type)}</select>
+          <input data-r="${i}" data-k="count" type="number" min="1" max="30" value="${r.count}" aria-label="Nombre de questions">
+          <div class="r2">
+            ${r.type === 'buzzer' ? `<select data-r="${i}" data-k="source" aria-label="Support du buzzer">${Object.entries(SOURCES).map(([id, l]) => `<option value="${id}" ${id === r.source ? 'selected' : ''} ${s.counts[id] ? '' : 'disabled'}>${l}</option>`).join('')}</select>` : `<select data-r="${i}" data-k="theme" aria-label="Thème">${themeOptions(r)}</select>`}
+            <button type="button" class="btn ghost sm icon" data-move="${i}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Monter">↑</button>
+            <button type="button" class="btn ghost sm icon" data-move="${i}" data-dir="1" ${i === d.rounds.length - 1 ? 'disabled' : ''} aria-label="Descendre">↓</button>
+            <button type="button" class="btn ghost sm icon" data-del="${i}" ${d.rounds.length === 1 ? 'disabled' : ''} aria-label="Supprimer la manche">🗑</button>
+          </div></div>`).join('')}
+        <button type="button" class="btn ghost sm" id="addRound" ${d.rounds.length >= 12 ? 'disabled' : ''}>＋ Ajouter une manche</button>
+
+        <h2 style="margin-top:8px">Thèmes de culture générale <span class="hint">(${s.themes.length - d.themesOff.length}/${s.themes.length})</span></h2>
+        <p class="hint">Touche un thème pour l’écarter de cette partie. Une manche réglée sur un thème précis le joue quand même.</p>
+        <div class="themes">${s.themes.map((t) => `<button type="button" data-theme="${esc(t)}" aria-pressed="${!d.themesOff.includes(t)}">${esc(t)}</button>`).join('')}</div>
+        <div class="grid2"><button type="button" class="btn ghost sm" id="themesAll">Tout garder</button><button type="button" class="btn ghost sm" id="themesNone">Tout écarter</button></div>
+
+        <h2 style="margin-top:8px">Nombre de propositions</h2>
+        <div class="grid3">${LEVEL_ORDER.map((lv) => `<label class="field">${LEVELS[lv].icon} ${LEVELS[lv].plural}<select data-choices="${lv}">${[2, 3, 4, 5, 6, 7, 8].map((n) => `<option ${n === d.choiceCounts[lv] ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`).join('')}</div>
+
+        <h2 style="margin-top:8px">Buzzer : délai avant de pouvoir buzzer</h2>
+        <div class="grid3">${LEVEL_ORDER.map((lv) => `<label class="field">${LEVELS[lv].icon} ${LEVELS[lv].plural}<select data-delay="${lv}">${[0, 1, 2, 3, 4, 5, 6, 8, 10].map((n) => `<option value="${n}" ${n === d.buzzDelays[lv] ? 'selected' : ''}>${n} s</option>`).join('')}</select></label>`).join('')}</div>
+
+        <button type="button" class="btn" id="saveCfg" ${dirty ? '' : 'disabled'}>${dirty ? 'Enregistrer les réglages' : 'Réglages enregistrés'}</button>
+      </fieldset>
+
+      <div class="card">
+        <h2>Contenu disponible</h2>
+        <div class="kv"><span>🧠 Questions de culture générale</span><b>${s.counts.questions}</b></div>
+        <div class="kv"><span>🔍 Zooms mystère</span><b>${s.counts.zoom}</b></div>
+        <div class="kv"><span>🎵 Morceaux de blind test</span><b>${s.counts.blindtest}</b></div>
+        <div class="kv"><span>🖼️ Photos (dossier images)</span><b>${s.counts.images}</b></div>
+        <p class="hint">${dz.online === false ? '⚠️ Deezer est injoignable : seuls tes MP3 du dossier « blindtest » sont utilisés.' : dz.online ? `Deezer connecté : ${dz.tracks} extraits prêts.` : 'Recherche des extraits Deezer en cours…'}</p>
+        <button type="button" class="btn ghost sm" data-act="reload">Recharger le contenu (après ajout de fichiers)</button>
+      </div>
+
+      <form class="card" id="wifiForm">
+        <h2>Wi-Fi pour les invités</h2>
+        <p class="hint">Affiche sur la télé un QR code qui connecte les téléphones au Wi-Fi sans taper le mot de passe.</p>
+        <label class="field">Nom du réseau<input id="ssid" maxlength="64" value="${esc(s.wifi.ssid)}" autocomplete="off" autocapitalize="off"></label>
+        <label class="field">Mot de passe<input id="wpass" maxlength="64" value="${esc(s.wifi.password)}" autocomplete="off" autocapitalize="off"></label>
+        <div class="grid2"><button class="btn sm">Enregistrer le Wi-Fi</button><button type="button" class="btn ghost sm" id="wifiOff" ${s.wifi.ssid ? '' : 'disabled'}>Ne plus l’afficher</button></div>
+      </form>
+
+      <form class="card" id="pinForm">
+        <h2>Code animateur</h2>
+        <label class="field">Nouveau code (4 à 8 chiffres)<input id="newPin" inputmode="numeric" pattern="\\d{4,8}" maxlength="8" autocomplete="off" required></label>
+        <button class="btn sm">Changer le code</button>
+      </form>
+
+      <div class="card links">
+        <h2>Adresses utiles</h2>
+        <div class="kv"><span>Écran télé</span><a href="/tv" target="_blank" rel="noopener">${esc(location.host)}/tv</a></div>
+        <div class="kv"><span>Joueurs</span><a href="/play" target="_blank" rel="noopener">${esc(location.host)}/j</a></div>
+      </div>`;
+  }
+
+  function touch() { dirty = true; keys.setup = ''; renderSetup(); }
+
+  const setup = $('#tab-setup');
+  setup.addEventListener('click', async (e) => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    if (t.dataset.mode) { draft.mode = t.dataset.mode; touch(); }
+    else if (t.dataset.theme !== undefined) {
+      const th = t.dataset.theme;
+      draft.themesOff = draft.themesOff.includes(th) ? draft.themesOff.filter((x) => x !== th) : [...draft.themesOff, th];
+      touch();
+    } else if (t.id === 'themesAll') { draft.themesOff = []; touch(); }
+    else if (t.id === 'themesNone') { draft.themesOff = state.themes.slice(1); touch(); Buzzer.toast('Un thème reste coché : il en faut au moins un'); }
+    else if (t.dataset.del !== undefined) { draft.rounds.splice(Number(t.dataset.del), 1); touch(); }
+    else if (t.dataset.move !== undefined) {
+      const i = Number(t.dataset.move);
+      const j = i + Number(t.dataset.dir);
+      [draft.rounds[i], draft.rounds[j]] = [draft.rounds[j], draft.rounds[i]];
+      touch();
+    } else if (t.id === 'addRound') { draft.rounds.push({ type: 'culture', count: 8, theme: '', source: '' }); touch(); }
+    else if (t.id === 'saveCfg') {
+      const ok = await act('config', { ...draft, teamNames: draft.teamNames.slice(0, draft.teamCount) });
+      if (ok) { dirty = false; keys.setup = ''; Buzzer.toast('Réglages enregistrés'); renderSetup(); }
+    } else if (t.id === 'wifiOff') {
+      if (await act('wifi', { ssid: '', password: '' })) Buzzer.toast('QR code Wi-Fi retiré de la télé');
+    }
+  });
+  setup.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.dataset.r !== undefined) {
+      const r = draft.rounds[Number(t.dataset.r)];
+      r[t.dataset.k] = t.dataset.k === 'count' ? Math.max(1, Math.min(30, parseInt(t.value, 10) || 1)) : t.value;
+      if (t.dataset.k === 'type') {
+        r.theme = '';
+        r.source = r.type === 'buzzer' ? Object.keys(SOURCES).find((k) => state.counts[k]) || 'zoom' : '';
+      }
+      if (t.dataset.k === 'source') r.theme = '';
+      t.blur(); touch();
+    } else if (t.id === 'teamCount') {
+      draft.teamCount = Number(t.value);
+      const defaults = ['Rennes', 'Lutins', 'Flocons', 'Étoiles'];
+      for (let i = 0; i < draft.teamCount; i++) if (!draft.teamNames[i]) draft.teamNames[i] = defaults[i];
+      t.blur(); touch();
+    } else if (t.dataset.team !== undefined) { draft.teamNames[Number(t.dataset.team)] = t.value; dirty = true; $('#saveCfg').disabled = false; $('#saveCfg').textContent = 'Enregistrer les réglages'; }
+    else if (t.dataset.choices) { draft.choiceCounts[t.dataset.choices] = Number(t.value); t.blur(); touch(); }
+    else if (t.dataset.delay) { draft.buzzDelays[t.dataset.delay] = Number(t.value); t.blur(); touch(); }
+  });
+  setup.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (e.target.id === 'wifiForm') {
+      document.activeElement.blur();
+      if (await act('wifi', { ssid: $('#ssid').value.trim(), password: $('#wpass').value })) Buzzer.toast('Wi-Fi enregistré : le QR code est sur la télé');
+    } else if (e.target.id === 'pinForm') {
+      const pin = $('#newPin').value.trim();
+      document.activeElement.blur();
+      if (await act('pin', { pin })) { Buzzer.storage.set('pin', pin); Buzzer.toast('Code animateur changé'); $('#newPin').value = ''; }
+    }
+  });
+})();

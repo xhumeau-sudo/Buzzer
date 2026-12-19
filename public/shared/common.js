@@ -1,0 +1,114 @@
+/* Buzzer — outils communs aux écrans */
+(function () {
+  'use strict';
+
+  const B = (window.Buzzer = {});
+
+  B.$ = (sel, root = document) => root.querySelector(sel);
+  B.$$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+  B.esc = (s) => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+  B.LEVELS = {
+    enfant: { label: 'Enfant', plural: 'Enfants', icon: '🧸' },
+    ado: { label: 'Ado', plural: 'Ados', icon: '🎧' },
+    adulte: { label: 'Adulte', plural: 'Adultes', icon: '👔' },
+  };
+  B.INFO = {
+    'saviez-vous': { icon: '💡', label: 'Le saviez-vous ?' },
+    anecdote: { icon: '📖', label: 'Anecdote' },
+    blague: { icon: '😄', label: 'Blague' },
+  };
+  B.infoHtml = (text, type) => {
+    const t = B.INFO[type] || B.INFO['saviez-vous'];
+    return `<span class="emoji">${t.icon}</span> <b>${t.label}</b> ${B.esc(text)}`;
+  };
+  B.LEVEL_ORDER = ['enfant', 'ado', 'adulte'];
+
+  B.storage = {
+    get(k) { try { return localStorage.getItem('buzzer.' + k); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem('buzzer.' + k, v); } catch { /* navigation privée */ } },
+    del(k) { try { localStorage.removeItem('buzzer.' + k); } catch { /* idem */ } },
+  };
+
+  // Horloge synchronisée avec le serveur (les minuteries restent justes même si l'heure du téléphone est fausse).
+  let offset = 0;
+  B.syncClock = (state) => { if (state && state.serverNow) offset = state.serverNow - Date.now(); };
+  B.now = () => Date.now() + offset;
+  B.remainingMs = (state) => {
+    if (!state) return null;
+    if (state.paused) return state.pausedRemaining;
+    if (!state.phaseEndsAt) return null;
+    return Math.max(0, state.phaseEndsAt - B.now());
+  };
+
+  B.connect = (auth) => {
+    // eslint-disable-next-line no-undef
+    const socket = io({ auth, transports: ['websocket', 'polling'] });
+    let banner = null;
+    let lostTimer = null;
+    const show = () => {
+      if (banner) return;
+      banner = document.createElement('div');
+      banner.className = 'conn';
+      banner.textContent = 'Connexion perdue… reconnexion';
+      document.body.appendChild(banner);
+    };
+    socket.on('disconnect', () => { lostTimer = setTimeout(show, 1500); });
+    socket.on('connect', () => {
+      clearTimeout(lostTimer);
+      if (banner) { banner.remove(); banner = null; }
+    });
+    return socket;
+  };
+
+  B.emit = (socket, ev, data) => new Promise((resolve) => {
+    socket.timeout(8000).emit(ev, data, (err, res) => resolve(err ? { ok: false, error: 'Pas de réponse du serveur.' } : res || { ok: false }));
+  });
+
+  let toastTimer = null;
+  B.toast = (msg, ms = 2600) => {
+    let t = B.$('.toast');
+    if (!t) { t = document.createElement('div'); t.className = 'toast'; document.body.appendChild(t); }
+    t.textContent = msg;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.remove(), ms);
+  };
+
+  B.fmt = (n) => Number(n || 0).toLocaleString('fr-FR');
+
+  // Petits sons générés (pas de fichiers à charger).
+  let ctx = null;
+  B.audioUnlock = () => {
+    try {
+      ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+      if (ctx.state === 'suspended') ctx.resume();
+    } catch { ctx = null; }
+    return ctx;
+  };
+  B.beep = (freq = 660, dur = 0.12, type = 'sine', vol = 0.15, when = 0) => {
+    if (!ctx || ctx.state !== 'running') return;
+    const t0 = ctx.currentTime + when;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = type;
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(0, t0);
+    g.gain.linearRampToValueAtTime(vol, t0 + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g).connect(ctx.destination);
+    o.start(t0);
+    o.stop(t0 + dur + 0.02);
+  };
+  B.sfx = {
+    tick: () => B.beep(880, 0.06, 'square', 0.05),
+    start: () => { B.beep(523, 0.12); B.beep(659, 0.12, 'sine', 0.15, 0.1); B.beep(784, 0.2, 'sine', 0.15, 0.2); },
+    reveal: () => { B.beep(784, 0.15, 'triangle', 0.2); B.beep(1047, 0.3, 'triangle', 0.2, 0.12); },
+    fanfare: () => [523, 659, 784, 1047, 784, 1047].forEach((f, i) => B.beep(f, 0.22, 'triangle', 0.2, i * 0.14)),
+    join: () => B.beep(1200, 0.08, 'sine', 0.08),
+  };
+
+  B.vibrate = (p) => { try { if (navigator.vibrate) navigator.vibrate(p); } catch { /* non pris en charge */ } };
+})();

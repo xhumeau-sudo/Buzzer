@@ -1,0 +1,336 @@
+'use strict';
+/*
+ * Buzzer — quiz familial : la télé affiche le jeu, les téléphones servent de manettes.
+ */
+const fs = require('fs');
+const path = require('path');
+const http = require('http');
+const crypto = require('crypto');
+const express = require('express');
+const { Server } = require('socket.io');
+const QRCode = require('qrcode');
+const { Game, AVATARS, LEVELS, LEVEL_LABELS, LEVEL_ICONS } = require('./game');
+const content = require('./content');
+const { Deezer } = require('./deezer');
+
+const PORT = parseInt(process.env.PORT, 10) || 8090;
+const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
+const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
+
+for (const sub of ['', 'questions', 'images', 'blindtest']) fs.mkdirSync(path.join(DATA_DIR, sub), { recursive: true });
+
+// ---------- Réglages (code animateur, Wi-Fi invités) ----------
+function loadSettings() {
+  let s = {};
+  try { s = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { /* premier lancement */ }
+  if (process.env.ADMIN_PIN) s.pin = String(process.env.ADMIN_PIN);
+  if (!s.pin) {
+    s.pin = String(crypto.randomInt(1000, 10000));
+    console.log(`[buzzer] Code animateur généré : ${s.pin} (modifiable dans la page animateur ou via ADMIN_PIN)`);
+  }
+  s.wifi = s.wifi || { ssid: '', password: '', security: 'WPA' };
+  return s;
+}
+const settings = loadSettings();
+function saveSettings() {
+  try { fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2)); } catch (e) { console.warn('[buzzer] réglages non enregistrés :', e.message); }
+}
+saveSettings();
+
+// ---------- Contenu ----------
+const library = { questions: [], zoom: [], images: [], blindtest: [] };
+const deezer = new Deezer({ dataDir: DATA_DIR });
+let deezerTracks = [];
+
+// Questions signalées par l'animateur (écartées du jeu) et questions déjà posées.
+const FLAGGED_FILE = path.join(DATA_DIR, 'signalees.json');
+const USED_FILE = path.join(DATA_DIR, 'deja-posees.json');
+function readList(file) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return []; } }
+const flagged = new Set(readList(FLAGGED_FILE));
+
+function reloadContent() {
+  library.questions = content.loadQuestions(DATA_DIR);
+  library.zoom = content.loadZoom();
+  library.images = content.loadImages(DATA_DIR);
+  library.blindtest = [...content.loadLocalTracks(DATA_DIR), ...deezerTracks];
+  for (const k of Object.keys(library)) library[k] = library[k].filter((x) => !flagged.has(x.id));
+  console.log(`[buzzer] ${library.questions.length} questions, ${library.zoom.length} zooms, ${library.images.length} photos, ${library.blindtest.length} morceaux`);
+}
+reloadContent();
+
+function resolveDeezer() {
+  deezerTracks = [];
+  return deezer.resolveAll(content.loadPlaylist(), (t) => {
+    const item = {
+      id: `dz:${t.deezerId}`,
+      src: `/media/deezer/${t.deezerId}`,
+      answer: `${t.artist} – ${t.title}`,
+      theme: t.theme,
+      level: t.level,
+      deezer: true,
+    };
+    deezerTracks.push(item);
+    if (!flagged.has(item.id)) library.blindtest.push(item);
+    scheduleBroadcast();
+  }).then(() => {
+    console.log(`[buzzer] Blind test : ${deezerTracks.length} morceaux Deezer prêts`);
+    scheduleBroadcast();
+  });
+}
+
+const game = new Game({ content: library });
+// On retient les questions déjà posées d'une soirée à l'autre.
+for (const id of readList(USED_FILE)) game.used.add(id);
+let usedSaved = game.used.size;
+game.onChange((ev) => {
+  if (ev !== 'phase' || game.used.size === usedSaved) return;
+  usedSaved = game.used.size;
+  fs.writeFile(USED_FILE, JSON.stringify([...game.used]), () => {});
+});
+
+// ---------- HTTP ----------
+const app = express();
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Referrer-Policy', 'no-referrer');
+  next();
+});
+app.use(express.json({ limit: '50kb' }));
+
+const pub = path.join(__dirname, 'public');
+app.get('/', (req, res) => res.sendFile(path.join(pub, 'index.html')));
+for (const page of ['tv', 'play', 'admin']) {
+  app.get(`/${page}`, (req, res) => res.sendFile(path.join(pub, page, 'index.html')));
+}
+// Raccourci facile à taper sur un téléphone.
+app.get('/j', (req, res) => res.redirect('/play'));
+app.use('/static', express.static(pub, { maxAge: '1h' }));
+app.get('/static/socket.io.min.js', (req, res) => res.sendFile(path.join(__dirname, 'node_modules', 'socket.io', 'client-dist', 'socket.io.min.js')));
+
+app.use('/media/images', express.static(path.join(DATA_DIR, 'images'), { maxAge: '1d', dotfiles: 'ignore' }));
+app.use('/media/blindtest', express.static(path.join(DATA_DIR, 'blindtest'), { maxAge: '1d', dotfiles: 'ignore' }));
+app.get('/media/deezer/:id', async (req, res) => {
+  if (!/^\d+$/.test(req.params.id)) return res.status(400).end();
+  try {
+    res.set('Cache-Control', 'no-store');
+    res.redirect(302, await deezer.previewUrl(req.params.id));
+  } catch (e) {
+    res.status(502).json({ error: 'Extrait Deezer indisponible : ' + e.message });
+  }
+});
+
+app.get('/api/qr', async (req, res) => {
+  const text = String(req.query.text || '').slice(0, 300);
+  if (!text) return res.status(400).end();
+  try {
+    const svg = await QRCode.toString(text, { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#0b1020', light: '#ffffff' } });
+    res.type('image/svg+xml').set('Cache-Control', 'public, max-age=3600').send(svg);
+  } catch {
+    res.status(500).end();
+  }
+});
+
+app.get('/api/meta', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({
+    avatars: AVATARS,
+    levels: LEVELS.map((id) => ({ id, label: LEVEL_LABELS[id], icon: LEVEL_ICONS[id] })),
+    mode: game.mode,
+    teams: game.mode === 'equipes' ? game.teams : [],
+    phase: game.phase,
+  });
+});
+
+// Le Wi-Fi invités est public pour la télé (le QR code est affiché à tous de toute façon).
+function wifiPublic() {
+  const w = settings.wifi;
+  if (!w.ssid) return null;
+  const esc = (s) => String(s).replace(/([\\;,:"])/g, '\\$1');
+  const sec = w.security === 'nopass' ? 'nopass' : w.security || 'WPA';
+  return { ssid: w.ssid, qr: `WIFI:T:${sec};S:${esc(w.ssid)};P:${sec === 'nopass' ? '' : esc(w.password)};;` };
+}
+
+// ---------- Temps réel ----------
+const server = http.createServer(app);
+const io = new Server(server, { serveClient: false, pingInterval: 10000, pingTimeout: 8000 });
+
+function isAdminPin(pin) {
+  if (typeof pin !== 'string' || !pin) return false;
+  const a = Buffer.from(pin);
+  const b = Buffer.from(settings.pin);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// Limite les essais de code animateur.
+const pinFails = new Map();
+function checkPin(socket, pin) {
+  const ip = socket.handshake.address;
+  const f = pinFails.get(ip) || { n: 0, until: 0 };
+  if (Date.now() < f.until) return 'Trop d’essais : réessaie dans une minute.';
+  if (isAdminPin(pin)) { pinFails.delete(ip); return null; }
+  f.n++;
+  if (f.n >= 5) { f.until = Date.now() + 60000; f.n = 0; }
+  pinFails.set(ip, f);
+  return 'Code animateur incorrect.';
+}
+
+function broadcast() {
+  const tv = game.tvView();
+  tv.wifi = wifiPublic();
+  io.to('tv').emit('state', tv);
+  const admin = game.adminView();
+  admin.wifi = { ...settings.wifi };
+  admin.deezer = { online: deezer.online, tracks: deezerTracks.length };
+  io.to('admin').emit('state', admin);
+  for (const [, s] of io.of('/').sockets) {
+    if (s.data.role === 'player' && s.data.playerId) {
+      const v = game.playerView(s.data.playerId);
+      if (v) s.emit('state', v);
+      else { s.emit('kicked'); s.data.playerId = null; }
+    }
+  }
+}
+let pending = null;
+function scheduleBroadcast() {
+  if (pending) return;
+  pending = setImmediate(() => { pending = null; broadcast(); });
+}
+game.onChange(scheduleBroadcast);
+
+function reply(cb, fn) {
+  try {
+    const r = fn();
+    if (typeof cb === 'function') cb({ ok: true, ...(r || {}) });
+  } catch (e) {
+    if (typeof cb === 'function') cb({ ok: false, error: e.message });
+  }
+}
+
+const ADMIN_ACTIONS = {
+  config: (d) => game.setConfig(d),
+  start: () => game.start(),
+  next: () => game.next(),
+  pause: () => game.pause(),
+  resume: () => game.resume(),
+  skipRound: () => game.skipRound(),
+  auto: (d) => game.setAutoAdvance(!!d.autoAdvance),
+  flag: () => {
+    const ids = game.currentIds();
+    if (!ids.length) throw new Error('Aucune question affichée.');
+    for (const id of ids) flagged.add(id);
+    try { fs.writeFileSync(FLAGGED_FILE, JSON.stringify([...flagged], null, 1)); } catch (e) { console.warn('[buzzer] signalement non enregistré :', e.message); }
+    for (const k of Object.keys(library)) library[k] = library[k].filter((x) => !flagged.has(x.id));
+    return { count: ids.length };
+  },
+  judge: (d) => game.judge(!!d.ok),
+  judgeYes: () => game.judge(true),
+  judgeNo: () => game.judge(false),
+  endGame: () => game.endGame(),
+  lobby: () => game.backToLobby(),
+  player: (d) => { game.updatePlayer(d.id, d); },
+  kick: (d) => game.kick(d.id),
+  reload: () => { reloadContent(); resolveDeezer(); scheduleBroadcast(); },
+  wifi: (d) => {
+    settings.wifi = { ssid: String(d.ssid || '').slice(0, 64), password: String(d.password || '').slice(0, 64), security: ['WPA', 'WEP', 'nopass'].includes(d.security) ? d.security : 'WPA' };
+    saveSettings();
+    scheduleBroadcast();
+  },
+  pin: (d) => {
+    const p = String(d.pin || '');
+    if (!/^\d{4,8}$/.test(p)) throw new Error('Le code doit faire 4 à 8 chiffres.');
+    settings.pin = p;
+    saveSettings();
+  },
+};
+
+io.on('connection', (socket) => {
+  const { role } = socket.handshake.auth || {};
+
+  if (role === 'tv') {
+    socket.data.role = 'tv';
+    socket.join('tv');
+    const tv = game.tvView();
+    tv.wifi = wifiPublic();
+    socket.emit('state', tv);
+    // Commandes clavier de la télé (télécommande du PC) : code animateur requis.
+    socket.on('host', ({ pin, action } = {}, cb) => {
+      const err = checkPin(socket, pin);
+      if (err) return typeof cb === 'function' && cb({ ok: false, error: err, badPin: true });
+      if (!['next', 'pause', 'resume', 'start', 'judgeYes', 'judgeNo'].includes(action)) return typeof cb === 'function' && cb({ ok: false });
+      return reply(cb, () => ADMIN_ACTIONS[action]());
+    });
+    return;
+  }
+
+  if (role === 'admin') {
+    socket.data.role = 'admin-pending';
+    socket.on('login', ({ pin } = {}, cb) => {
+      const err = checkPin(socket, pin);
+      if (err) return typeof cb === 'function' && cb({ ok: false, error: err });
+      socket.data.role = 'admin';
+      socket.join('admin');
+      if (typeof cb === 'function') cb({ ok: true });
+      scheduleBroadcast();
+    });
+    socket.on('action', ({ type, data } = {}, cb) => {
+      if (socket.data.role !== 'admin') return typeof cb === 'function' && cb({ ok: false, error: 'Non connecté.' });
+      const fn = ADMIN_ACTIONS[type];
+      if (!fn) return typeof cb === 'function' && cb({ ok: false, error: 'Action inconnue.' });
+      return reply(cb, () => fn(data || {}));
+    });
+    return;
+  }
+
+  // Joueur
+  socket.data.role = 'player';
+  socket.on('join', (data = {}, cb) => reply(cb, () => {
+    const p = game.join(data);
+    socket.data.playerId = p.id;
+    scheduleBroadcast();
+    return { token: p.token, id: p.id };
+  }));
+  socket.on('resume', ({ token } = {}, cb) => {
+    const p = token && [...game.players.values()].find((x) => x.token === token);
+    if (!p) return typeof cb === 'function' && cb({ ok: false });
+    game.join({ token });
+    socket.data.playerId = p.id;
+    if (typeof cb === 'function') cb({ ok: true, id: p.id });
+    return scheduleBroadcast();
+  });
+  socket.on('answer', ({ choice } = {}, cb) => {
+    const r = game.answer(socket.data.playerId, choice);
+    if (typeof cb === 'function') cb(r);
+  });
+  socket.on('buzz', (_, cb) => {
+    const r = game.buzz(socket.data.playerId);
+    if (typeof cb === 'function') cb(r);
+  });
+  socket.on('profile', (data = {}, cb) => reply(cb, () => {
+    if (!socket.data.playerId) throw new Error('Rejoins d’abord la partie.');
+    const patch = {};
+    for (const k of ['name', 'avatar', 'level', 'team']) if (data[k] !== undefined) patch[k] = data[k];
+    if (patch.team !== undefined && game.phase !== 'lobby') delete patch.team;
+    game.updatePlayer(socket.data.playerId, patch);
+  }));
+  socket.on('leave', (_, cb) => reply(cb, () => {
+    if (socket.data.playerId) game.kick(socket.data.playerId);
+    socket.data.playerId = null;
+  }));
+  socket.on('disconnect', () => {
+    const id = socket.data.playerId;
+    if (!id) return;
+    // Un même joueur peut avoir deux onglets : on ne le marque absent que s'il n'en reste aucun.
+    const still = [...io.of('/').sockets.values()].some((s) => s !== socket && s.data.playerId === id);
+    if (!still) game.disconnect(id);
+  });
+});
+
+if (require.main === module) {
+  server.listen(PORT, () => {
+    console.log(`[buzzer] Prêt sur le port ${PORT} : ouvre http://<adresse-du-NAS>:${PORT}/tv sur la télé`);
+    resolveDeezer().catch((e) => console.warn('[deezer]', e.message));
+  });
+}
+
+module.exports = { app, server, io, game, library, settings };

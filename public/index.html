@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buzzer</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔔</text></svg>">
+<link rel="stylesheet" href="/static/shared/base.css">
+<style>
+  body { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
+  main { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 14px; text-align: center; }
+  h1 { font-size: 52px; margin: 0; }
+  p { margin: 0 0 8px; color: var(--muted); }
+  a { display: flex; align-items: center; gap: 14px; text-align: left; text-decoration: none; color: var(--text);
+      background: var(--card); border: 2px solid var(--line); border-radius: 18px; padding: 16px 18px; min-height: 72px; }
+  a:hover, a:focus-visible { border-color: var(--gold); outline: none; }
+  a .emoji { font-size: 34px; flex: none; }
+  a b { display: block; font-size: 19px; }
+  a span span { color: var(--muted); font-size: 14px; }
+  a.main { background: var(--gold); color: #1b1300; border-color: var(--gold); }
+  a.main span span { color: #1b1300cc; }
+</style>
+</head>
+<body>
+<main>
+  <h1 class="brand">Buzzer</h1>
+  <p>Le quiz de la famille</p>
+  <a class="main" href="/play"><span class="emoji">📱</span><span><b>Jouer</b><span>Sur ton téléphone</span></span></a>
+  <a href="/tv"><span class="emoji">📺</span><span><b>Écran télé</b><span>À ouvrir sur le PC branché à la télé</span></span></a>
+  <a href="/admin"><span class="emoji">🎤</span><span><b>Animateur</b><span>Lancer et piloter la partie</span></span></a>
+</main>
+</body>
+</html>

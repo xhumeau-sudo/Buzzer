@@ -1,0 +1,353 @@
+{
+  "_format": "Playlist du blind test : [artiste, titre, niveau, thème]. Les extraits de 30 s viennent de Deezer (Internet nécessaire). Tes propres MP3 vont dans data/blindtest, nommés « Artiste - Titre.mp3 ».",
+  "tracks": [
+    [
+      "Idina Menzel",
+      "Let It Go",
+      "enfant",
+      "Dessins animés"
+    ],
+    [
+      "Anaïs Delva",
+      "Libérée, délivrée",
+      "enfant",
+      "Dessins animés"
+    ],
+    [
+      "Pharrell Williams",
+      "Happy",
+      "enfant",
+      "Pop"
+    ],
+    [
+      "Carlos",
+      "Big Bisou",
+      "enfant",
+      "Fête"
+    ],
+    [
+      "Henri Salvador",
+      "Le loup, la biche et le chevalier",
+      "enfant",
+      "Chanson française"
+    ],
+    [
+      "Encanto (casting)",
+      "We Don't Talk About Bruno",
+      "enfant",
+      "Dessins animés"
+    ],
+    [
+      "Patrick Hernandez",
+      "Born to Be Alive",
+      "enfant",
+      "Fête"
+    ],
+    [
+      "Tino Rossi",
+      "Petit papa Noël",
+      "enfant",
+      "Noël"
+    ],
+    [
+      "Mariah Carey",
+      "All I Want for Christmas Is You",
+      "enfant",
+      "Noël"
+    ],
+    [
+      "Wham!",
+      "Last Christmas",
+      "ado",
+      "Noël"
+    ],
+    [
+      "Brenda Lee",
+      "Rockin' Around the Christmas Tree",
+      "adulte",
+      "Noël"
+    ],
+    [
+      "Bobby Helms",
+      "Jingle Bell Rock",
+      "ado",
+      "Noël"
+    ],
+    [
+      "Michael Bublé",
+      "It's Beginning to Look a Lot Like Christmas",
+      "adulte",
+      "Noël"
+    ],
+    [
+      "Dua Lipa",
+      "Levitating",
+      "ado",
+      "Pop"
+    ],
+    [
+      "The Weeknd",
+      "Blinding Lights",
+      "ado",
+      "Pop"
+    ],
+    [
+      "Ed Sheeran",
+      "Shape of You",
+      "ado",
+      "Pop"
+    ],
+    [
+      "Stromae",
+      "Alors on danse",
+      "ado",
+      "Chanson française"
+    ],
+    [
+      "Stromae",
+      "Papaoutai",
+      "ado",
+      "Chanson française"
+    ],
+    [
+      "Aya Nakamura",
+      "Djadja",
+      "ado",
+      "Chanson française"
+    ],
+    [
+      "Angèle",
+      "Balance ton quoi",
+      "ado",
+      "Chanson française"
+    ],
+    [
+      "Indila",
+      "Dernière danse",
+      "ado",
+      "Chanson française"
+    ],
+    [
+      "Daft Punk",
+      "Get Lucky",
+      "ado",
+      "Électro"
+    ],
+    [
+      "David Guetta",
+      "Titanium",
+      "ado",
+      "Électro"
+    ],
+    [
+      "Imagine Dragons",
+      "Believer",
+      "ado",
+      "Pop"
+    ],
+    [
+      "Luis Fonsi",
+      "Despacito",
+      "ado",
+      "Pop"
+    ],
+    [
+      "Black Eyed Peas",
+      "I Gotta Feeling",
+      "ado",
+      "Pop"
+    ],
+    [
+      "Bruno Mars",
+      "Uptown Funk",
+      "ado",
+      "Pop"
+    ],
+    [
+      "Queen",
+      "Bohemian Rhapsody",
+      "adulte",
+      "Rock"
+    ],
+    [
+      "Queen",
+      "We Will Rock You",
+      "ado",
+      "Rock"
+    ],
+    [
+      "Michael Jackson",
+      "Billie Jean",
+      "adulte",
+      "Pop"
+    ],
+    [
+      "Michael Jackson",
+      "Thriller",
+      "ado",
+      "Pop"
+    ],
+    [
+      "ABBA",
+      "Dancing Queen",
+      "adulte",
+      "Pop"
+    ],
+    [
+      "Gloria Gaynor",
+      "I Will Survive",
+      "adulte",
+      "Disco"
+    ],
+    [
+      "Bee Gees",
+      "Stayin' Alive",
+      "adulte",
+      "Disco"
+    ],
+    [
+      "AC/DC",
+      "Highway to Hell",
+      "adulte",
+      "Rock"
+    ],
+    [
+      "Nirvana",
+      "Smells Like Teen Spirit",
+      "adulte",
+      "Rock"
+    ],
+    [
+      "The Beatles",
+      "Hey Jude",
+      "adulte",
+      "Rock"
+    ],
+    [
+      "Bon Jovi",
+      "Livin' on a Prayer",
+      "adulte",
+      "Rock"
+    ],
+    [
+      "Johnny Hallyday",
+      "Allumer le feu",
+      "adulte",
+      "Chanson française"
+    ],
+    [
+      "Jean-Jacques Goldman",
+      "Je te donne",
+      "adulte",
+      "Chanson française"
+    ],
+    [
+      "Céline Dion",
+      "Pour que tu m'aimes encore",
+      "adulte",
+      "Chanson française"
+    ],
+    [
+      "Joe Dassin",
+      "Les Champs-Élysées",
+      "adulte",
+      "Chanson française"
+    ],
+    [
+      "Claude François",
+      "Alexandrie Alexandra",
+      "adulte",
+      "Chanson française"
+    ],
+    [
+      "France Gall",
+      "Ella, elle l'a",
+      "adulte",
+      "Chanson française"
+    ],
+    [
+      "Indochine",
+      "L'aventurier",
+      "adulte",
+      "Chanson française"
+    ],
+    [
+      "Téléphone",
+      "Un autre monde",
+      "adulte",
+      "Chanson française"
+    ],
+    [
+      "Michel Sardou",
+      "Les lacs du Connemara",
+      "adulte",
+      "Chanson française"
+    ],
+    [
+      "Daniel Balavoine",
+      "L'Aziza",
+      "adulte",
+      "Chanson française"
+    ],
+    [
+      "Charles Aznavour",
+      "La Bohème",
+      "adulte",
+      "Chanson française"
+    ],
+    [
+      "Édith Piaf",
+      "La Vie en rose",
+      "adulte",
+      "Chanson française"
+    ],
+    [
+      "Zucchero",
+      "Baila (Sexy Thing)",
+      "adulte",
+      "Fête"
+    ],
+    [
+      "Las Ketchup",
+      "The Ketchup Song (Aserejé)",
+      "ado",
+      "Fête"
+    ],
+    [
+      "Los del Río",
+      "Macarena",
+      "enfant",
+      "Fête"
+    ],
+    [
+      "Village People",
+      "Y.M.C.A.",
+      "enfant",
+      "Fête"
+    ],
+    [
+      "Survivor",
+      "Eye of the Tiger",
+      "ado",
+      "Rock"
+    ],
+    [
+      "Whitney Houston",
+      "I Will Always Love You",
+      "adulte",
+      "Pop"
+    ],
+    [
+      "Adele",
+      "Rolling in the Deep",
+      "ado",
+      "Pop"
+    ],
+    [
+      "Coldplay",
+      "Viva la Vida",
+      "ado",
+      "Pop"
+    ]
+  ]
+}

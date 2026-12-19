@@ -1,0 +1,21 @@
+{
+  "name": "buzzer",
+  "version": "1.0.0",
+  "description": "Buzzer — quiz familial sur la télé, hors ligne",
+  "main": "server.js",
+  "scripts": {
+    "test": "node test/game.test.js",
+    "start": "node server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "express": "^5.3.0",
+    "qrcode": "^1.5.4",
+    "socket.io": "^4.8.4"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
+  }
+}

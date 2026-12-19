@@ -1,0 +1,78 @@
+/* Page animateur : pensée pour le téléphone, utilisable aussi sur PC */
+body { min-height: 100dvh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.login { min-height: 100dvh; display: grid; place-items: center; padding: 16px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+.login .card { width: 100%; max-width: 360px; text-align: center; }
+h1 { margin: 0; font-size: 34px; }
+h2 { margin: 0; font-size: 18px; }
+h3 { margin: 0; font-size: 15px; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+p { margin: 0; line-height: 1.4; }
+.field { display: flex; flex-direction: column; gap: 6px; font-weight: 700; font-size: 14px; text-align: left; min-width: 0; }
+input, select {
+  background: var(--bg2); border: 2px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 16px; width: 100%; min-height: 44px; min-width: 0;
+}
+input:focus, select:focus { outline: none; border-color: var(--gold); }
+#pin { text-align: center; font-size: 24px; letter-spacing: .3em; }
+.error { color: #ff8a8e; font-weight: 600; min-height: 1.2em; }
+
+.btn { background: var(--gold); color: #1b1300; border: 0; border-radius: 14px; padding: 12px 16px; font-size: 17px; font-weight: 800; min-height: 48px; }
+.btn:disabled { opacity: .45; }
+.btn.big { font-size: 20px; min-height: 64px; width: 100%; }
+.btn.ghost { background: transparent; color: var(--text); border: 2px solid var(--line); }
+.btn.red { background: var(--red); color: #fff; }
+.btn.green { background: var(--green); color: #fff; }
+.btn.sm { min-height: 40px; padding: 6px 12px; font-size: 15px; border-radius: 10px; }
+.btn.icon { min-width: 44px; padding: 6px; }
+
+.top { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 16px; }
+.top .brand { font-size: 24px; }
+.phase { font-weight: 700; color: var(--muted); font-size: 14px; text-align: right; }
+.tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 0 12px; position: sticky; top: 0; background: var(--bg); z-index: 5; padding-bottom: 8px; padding-top: 4px; }
+.tabs button { background: var(--card); border: 2px solid transparent; border-radius: 12px; padding: 10px 4px; font-weight: 700; font-size: 15px; min-height: 44px; }
+.tabs button[aria-selected=true] { border-color: var(--gold); background: var(--card2); }
+main { padding: 8px 12px 32px; max-width: 760px; margin: 0 auto; }
+section { display: flex; flex-direction: column; gap: 12px; }
+.row { display: flex; gap: 8px; align-items: center; }
+.row.wrap { flex-wrap: wrap; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.spacer { flex: 1; }
+.hint { color: var(--muted); font-size: 14px; }
+.kv { display: flex; justify-content: space-between; gap: 10px; font-size: 15px; }
+.kv b { text-align: right; }
+
+.now { border-color: var(--gold); }
+.now .title { font-size: 20px; font-weight: 800; }
+.solution { background: #30a46c26; border: 1px solid var(--green); border-radius: 12px; padding: 10px 12px; font-size: 15px; }
+.solution div + div { margin-top: 4px; }
+.buzzcard { background: #e5484d2b; border: 2px solid var(--red); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 10px; text-align: center; }
+.buzzcard .who { font-size: 22px; font-weight: 900; }
+.progress { height: 8px; background: #ffffff1a; border-radius: 99px; overflow: hidden; }
+.progress i { display: block; height: 100%; background: var(--gold); transform-origin: left; width: 100%; }
+
+.player { display: grid; grid-template-columns: auto 1fr auto; gap: 8px 10px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; }
+.player.off { opacity: .55; }
+.player .av { font-size: 28px; }
+.player .nm { font-weight: 800; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player .nm small { color: var(--muted); font-weight: 600; display: block; font-size: 12px; }
+.player .sc { font-weight: 800; color: var(--gold); font-variant-numeric: tabular-nums; }
+.player .tools { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr auto auto auto; gap: 6px; }
+.player .tools.noteam { grid-template-columns: 1fr auto auto auto; }
+.player select { min-height: 40px; padding: 6px 8px; font-size: 14px; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--green); margin-right: 4px; }
+.off .dot { background: var(--muted); }
+
+.round { display: grid; grid-template-columns: 1fr 70px; gap: 6px; background: var(--bg2); border-radius: 12px; padding: 8px; align-items: center; }
+.round .r2 { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr auto auto auto; gap: 6px; }
+.round select, .round input { min-height: 40px; padding: 6px 8px; font-size: 14px; }
+.check { display: flex; align-items: center; gap: 10px; font-weight: 600; min-height: 44px; }
+.check input { width: 22px; height: 22px; min-height: 0; flex: none; accent-color: var(--gold); }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.seg button { background: var(--bg2); border: 2px solid var(--line); border-radius: 12px; min-height: 44px; font-weight: 700; }
+.seg button[aria-pressed=true] { border-color: var(--gold); background: var(--card2); }
+.links a { color: var(--gold); font-weight: 700; word-break: break-all; }
+
+.themes { display: flex; flex-wrap: wrap; gap: 6px; }
+.themes button { background: var(--bg2); border: 2px solid var(--line); border-radius: 999px; padding: 8px 14px; min-height: 40px; font-weight: 700; font-size: 14px; color: var(--muted); text-decoration: line-through; }
+.themes button[aria-pressed=true] { border-color: var(--gold); background: var(--card2); color: var(--text); text-decoration: none; }
+.themes button[aria-pressed=true]::before { content: "✓ "; color: var(--gold); }
