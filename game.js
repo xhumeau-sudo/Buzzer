@@ -23,6 +23,11 @@ const ROUND_TYPES = {
 const BUZZER_SOURCES = { blindtest: 'Musique', zoom: 'Zoom mystère', images: 'Photos' };
 // Délai avant de pouvoir buzzer, par niveau (en secondes) : les plus jeunes partent avant.
 const BUZZ_DELAYS = { enfant: 0, ado: 2, adulte: 4 };
+// Difficulté par niveau : 1 facile, 2 moyen, 3 difficile, 'mix' mélangé, 'prog' de plus en plus dur.
+const DIFFICULTY_MODES = [1, 2, 3, 'mix', 'prog'];
+const DIFFICULTY_POINTS = { 1: 1, 2: 1.5, 3: 2 };
+const ANSWER_TIMES = [10, 15, 20, 30];
+const EXTRA_TIME = { blindtest: 5, buzzer: 10 };
 
 const TEAM_PRESETS = [
   { name: 'Rennes', color: '#e5484d' },
@@ -73,6 +78,8 @@ class Game {
     this.autoAdvance = true;
     this.choiceCounts = { ...CHOICES_BY_LEVEL };
     this.buzzDelays = { ...BUZZ_DELAYS };
+    this.difficulty = { enfant: 'mix', ado: 'mix', adulte: 'mix' };
+    this.answerTime = 20; // secondes pour répondre à un QCM
     this.themesOff = new Set(); // thèmes de culture générale écartés par l'animateur
     this.rounds = this.defaultRounds();
     this.used = new Set();
@@ -111,7 +118,7 @@ class Game {
     return r;
   }
 
-  setConfig({ mode, teamCount, teamNames, rounds, autoAdvance, choiceCounts, buzzDelays, themesOff } = {}) {
+  setConfig({ mode, teamCount, teamNames, rounds, autoAdvance, choiceCounts, buzzDelays, themesOff, difficulty, answerTime } = {}) {
     if (this.phase !== 'lobby') throw new Error('La configuration se change avant de lancer la partie.');
     if (mode === 'solo' || mode === 'equipes') this.mode = mode;
     if (Number.isInteger(teamCount) && teamCount >= 2 && teamCount <= 4) {
@@ -126,6 +133,13 @@ class Game {
         if (n >= 2 && n <= 8) this.choiceCounts[lv] = n;
       }
     }
+    if (difficulty && typeof difficulty === 'object') {
+      for (const lv of LEVELS) {
+        const v = DIFFICULTY_MODES.find((m) => String(m) === String(difficulty[lv]));
+        if (v) this.difficulty[lv] = v;
+      }
+    }
+    if (ANSWER_TIMES.includes(Number(answerTime))) this.answerTime = Number(answerTime);
     if (Array.isArray(themesOff)) {
       const all = this.themes();
       const off = themesOff.filter((t) => all.includes(t));
@@ -316,7 +330,7 @@ class Game {
       return this.setPhase('scores', SCORES_MS);
     }
     this.current = q;
-    this.setPhase('question', round.durationOverride || ROUND_TYPES[round.type].duration * 1000);
+    this.setPhase('question', (this.answerTime + (EXTRA_TIME[round.type] || 0)) * 1000);
     q.startedAt = this.now();
     q.duration = this.phaseEndsAt - q.startedAt;
   }
@@ -336,6 +350,28 @@ class Game {
     const present = new Set(this.activePlayers().map((p) => p.level));
     const lv = LEVELS.filter((l) => present.has(l));
     return lv.length ? lv : ['adulte'];
+  }
+
+  // Comme pick, mais sans jamais reposer une question déjà vue (renvoie null si le stock est épuisé).
+  pickFresh(list, filter) {
+    const pool = list.filter((x) => !this.used.has(x.id) && filter(x));
+    if (!pool.length) return null;
+    const x = pool[Math.floor(this.rnd() * pool.length)];
+    this.used.add(x.id);
+    return x;
+  }
+
+  // Ordre de préférence des difficultés pour un niveau : la difficulté voulue d'abord, puis les plus proches.
+  difficultyOrder(level, round) {
+    const mode = this.difficulty[level];
+    if (mode === 'mix') return shuffle([1, 2, 3], this.rnd);
+    let target = mode;
+    if (mode === 'prog') {
+      const done = this.rounds.slice(0, this.roundIndex).reduce((n, r) => n + r.count, 0) + this.questionIndex;
+      const total = this.rounds.reduce((n, r) => n + r.count, 0) || 1;
+      target = Math.min(3, 1 + Math.floor((done / total) * 3));
+    }
+    return [1, 2, 3].sort((a, b) => Math.abs(a - target) - Math.abs(b - target) || b - a);
   }
 
   pick(list, filter) {
@@ -361,7 +397,12 @@ class Game {
       for (const level of levels) {
         // Un thème choisi pour la manche l'emporte ; sinon on respecte les thèmes écartés.
         const allowed = (x) => (round.theme ? x.theme === round.theme : !this.themesOff.has(x.theme));
-        let q = this.pick(this.content.questions, (x) => x.level === level && allowed(x));
+        let q = null;
+        for (const d of this.difficultyOrder(level, round)) {
+          q = this.pickFresh(this.content.questions, (x) => x.level === level && allowed(x) && x.difficulty === d);
+          if (q) break;
+        }
+        if (!q) q = this.pick(this.content.questions, (x) => x.level === level && allowed(x));
         // Repli : même niveau dans les thèmes autorisés, puis niveau voisin.
         if (!q && round.theme) q = this.pick(this.content.questions, (x) => x.level === level && !this.themesOff.has(x.theme));
         if (!q) q = this.pick(this.content.questions, allowed);
@@ -377,6 +418,7 @@ class Game {
           correct: order.indexOf(q.answer),
           info: q.info || '',
           infoType: q.infoType || 'saviez-vous',
+          difficulty: q.difficulty || 1,
         };
       }
       if (!Object.keys(variants).length) return null;
@@ -448,7 +490,9 @@ class Game {
     const elapsed = Math.max(0, this.now() - q.startedAt);
     const remaining = Math.max(0, q.duration - elapsed);
     const correct = choice === v.correct;
-    const points = correct ? Math.round(POINTS_BASE + POINTS_SPEED * (remaining / q.duration)) : 0;
+    // Une question plus difficile rapporte plus.
+    const mult = DIFFICULTY_POINTS[v.difficulty] || 1;
+    const points = correct ? Math.round((POINTS_BASE + POINTS_SPEED * (remaining / q.duration)) * mult) : 0;
     q.answers[playerId] = { choice, correct, points, ms: elapsed, level: p.level };
     p.score += points;
     this.changed('answer');
@@ -614,6 +658,7 @@ class Game {
       serverNow: this.now(),
       paused: this.paused,
       pausedRemaining: this.pausedRemaining,
+      questionMs: this.current ? this.current.duration || null : null,
     };
   }
 
@@ -662,6 +707,7 @@ class Game {
           correct: reveal ? v.correct : null,
           info: reveal ? v.info : '',
           infoType: v.infoType || 'saviez-vous',
+          difficulty: v.difficulty || 0,
         }])),
         answered: Object.keys(q.answers),
         results: reveal ? this.questionResults() : null,
@@ -680,6 +726,8 @@ class Game {
       choiceCounts: this.choiceCounts,
       buzzDelays: this.buzzDelays,
       themesOff: [...this.themesOff],
+      difficulty: this.difficulty,
+      answerTime: this.answerTime,
       ...this.timing(),
     };
   }
@@ -713,6 +761,7 @@ class Game {
         points: reveal && a ? a.points : null,
         info: reveal ? v.info : '',
         infoType: v.infoType || 'saviez-vous',
+        difficulty: v.difficulty || 0,
         answerLabel: reveal ? q.answerLabel || null : null,
       };
       if (q.buzz) {
@@ -751,6 +800,7 @@ class Game {
         zoom: this.content.zoom.length,
         images: this.content.images.length,
         blindtest: this.content.blindtest.length,
+        difficulty: Object.fromEntries(LEVELS.map((lv) => [lv, [1, 2, 3].map((d) => this.content.questions.filter((x) => x.level === lv && x.difficulty === d).length)])),
         mediaThemes: {
           images: [...new Set(this.content.images.map((x) => x.theme).filter(Boolean))],
           blindtest: [...new Set(this.content.blindtest.map((x) => x.theme).filter(Boolean))],

@@ -12,6 +12,7 @@
   let keys = { game: '', players: '', setup: '' };
 
   const PHASES = { lobby: 'Salle d’attente', intro: 'Annonce de la manche', question: 'Question en cours', reveal: 'Réponse affichée', scores: 'Classement', final: 'Podium final' };
+  const DIFFS = [['1', '★ Facile'], ['2', '★★ Moyen'], ['3', '★★★ Difficile'], ['mix', 'Mélangé'], ['prog', 'Progressif']];
   const SOURCES = { blindtest: 'Musique', zoom: 'Zoom mystère', images: 'Photos' };
 
   // ---------- Connexion ----------
@@ -55,6 +56,8 @@
       choiceCounts: { ...s.choiceCounts },
       buzzDelays: { ...s.buzzDelays },
       themesOff: (s.themesOff || []).slice(),
+      difficulty: { ...s.difficulty },
+      answerTime: s.answerTime,
     };
   }
 
@@ -153,13 +156,12 @@
   });
 
   const DUR = { intro: 5000, reveal: 8000, scores: 10000 };
-  const QDUR = { culture: 20, zoom: 20, images: 20, blindtest: 25, buzzer: 30 };
   function progressLoop() {
     cancelAnimationFrame(rafId);
     const step = () => {
       const bar = $('#prog');
       if (!bar || !state || tab !== 'game') return;
-      const total = state.phase === 'question' && state.round ? QDUR[state.round.type] * 1000 : DUR[state.phase] || 1;
+      const total = state.phase === 'question' ? state.questionMs || 20000 : DUR[state.phase] || 1;
       const rem = Buzzer.remainingMs(state);
       bar.style.transform = `scaleX(${rem == null ? 0 : Math.min(1, rem / total)})`;
       rafId = requestAnimationFrame(step);
@@ -250,6 +252,12 @@
         <div class="themes">${s.themes.map((t) => `<button type="button" data-theme="${esc(t)}" aria-pressed="${!d.themesOff.includes(t)}">${esc(t)}</button>`).join('')}</div>
         <div class="grid2"><button type="button" class="btn ghost sm" id="themesAll">Tout garder</button><button type="button" class="btn ghost sm" id="themesNone">Tout écarter</button></div>
 
+        <h2 style="margin-top:8px">Difficulté des questions</h2>
+        <div class="stack">${LEVEL_ORDER.map((lv) => `<label class="field inline"><span>${LEVELS[lv].icon} ${LEVELS[lv].plural}</span><select data-diff="${lv}">${DIFFS.map(([v, l]) => `<option value="${v}" ${String(d.difficulty[lv]) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`).join('')}</div>
+        <p class="hint">Moyen rapporte ×1,5 et difficile ×2. En stock (facile / moyen / difficile) : ${LEVEL_ORDER.map((lv) => `${LEVELS[lv].icon} ${s.counts.difficulty[lv].join(' / ')}`).join(' · ')}. Si une difficulté est épuisée, le jeu prend la plus proche.</p>
+        <label class="field">Temps pour répondre<select id="answerTime">${[10, 15, 20, 30].map((n) => `<option value="${n}" ${n === d.answerTime ? 'selected' : ''}>${n} secondes</option>`).join('')}</select></label>
+        <p class="hint">Le blind test a 5 s de plus, le buzzer 10 s de plus.</p>
+
         <h2 style="margin-top:8px">Nombre de propositions</h2>
         <div class="grid3">${LEVEL_ORDER.map((lv) => `<label class="field">${LEVELS[lv].icon} ${LEVELS[lv].plural}<select data-choices="${lv}">${[2, 3, 4, 5, 6, 7, 8].map((n) => `<option ${n === d.choiceCounts[lv] ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`).join('')}</div>
 
@@ -334,6 +342,8 @@
       for (let i = 0; i < draft.teamCount; i++) if (!draft.teamNames[i]) draft.teamNames[i] = defaults[i];
       t.blur(); touch();
     } else if (t.dataset.team !== undefined) { draft.teamNames[Number(t.dataset.team)] = t.value; dirty = true; $('#saveCfg').disabled = false; $('#saveCfg').textContent = 'Enregistrer les réglages'; }
+    else if (t.dataset.diff) { draft.difficulty[t.dataset.diff] = t.value; t.blur(); touch(); }
+    else if (t.id === 'answerTime') { draft.answerTime = Number(t.value); t.blur(); touch(); }
     else if (t.dataset.choices) { draft.choiceCounts[t.dataset.choices] = Number(t.value); t.blur(); touch(); }
     else if (t.dataset.delay) { draft.buzzDelays[t.dataset.delay] = Number(t.value); t.blur(); touch(); }
   });

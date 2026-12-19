@@ -120,3 +120,5 @@ input[type=text]:focus { outline: none; border-color: var(--gold); }
 /* Feuille de profil */
 .sheet { position: fixed; inset: 0; background: #0b1020f2; z-index: 20; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
 .sheet-inner { max-width: 560px; margin: 0 auto; width: 100%; display: flex; flex-direction: column; gap: 14px; }
+
+.stars { color: var(--gold); letter-spacing: .08em; }

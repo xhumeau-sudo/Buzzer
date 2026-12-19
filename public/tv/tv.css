@@ -248,3 +248,5 @@ body.idle { cursor: none; }
 .buzzed .emoji { font-size: 9rem; }
 .buzzed .nm { font-size: 3.4rem; font-weight: 900; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .buzzed .media-hint { color: #fff; font-size: 1.9rem; }
+
+.col-head .stars { color: var(--gold); letter-spacing: .1em; font-size: 1.3rem; }

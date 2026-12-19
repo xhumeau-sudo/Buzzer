@@ -204,7 +204,7 @@
 
   function head() {
     const r = state.round;
-    return `<div class="q-head"><span>${esc(r.icon)} ${esc(r.label)}</span><span>Question ${r.question}/${r.count}</span></div>
+    return `<div class="q-head"><span>${esc(r.icon)} ${esc(r.label)}</span><span>${state.question && state.question.difficulty ? `<span class="stars">${'★'.repeat(state.question.difficulty)}</span> ` : ''}Question ${r.question}/${r.count}</span></div>
       <div class="bar-time" id="time"><i></i></div>`;
   }
 
@@ -332,14 +332,13 @@
   }
 
   // ---------- Barre de temps et déverrouillage du buzzer ----------
-  const DURATIONS = { culture: 20, zoom: 20, images: 20, blindtest: 25, buzzer: 30 };
   function timeLoop() {
     cancelAnimationFrame(rafId);
     const step = () => {
       if (!state || state.phase !== 'question') return;
       const bar = $('#time');
       const q = state.question;
-      const total = (DURATIONS[state.round.type] || 20) * 1000;
+      const total = state.questionMs || 20000;
       const rem = Buzzer.remainingMs(state);
       if (bar && rem != null) {
         bar.firstElementChild.style.transform = `scaleX(${Math.min(1, rem / total)})`;

@@ -64,14 +64,20 @@ function parseInfo(raw) {
   return { info: text.slice(m[0].length), infoType: m[1].toLowerCase() };
 }
 
+// Difficulté : 1 = facile, 2 = moyen, 3 = difficile (facile par défaut).
+function parseDifficulty(v) {
+  const n = { facile: 1, moyen: 2, difficile: 3 }[String(v || '').toLowerCase()] || parseInt(v, 10);
+  return n >= 1 && n <= 3 ? n : 1;
+}
+
 function normalizeQuestion(raw, i, source) {
   // Format compact [thème, niveau, question, [choix…], anecdote] ou objet { theme, level, q, choices, answer, info }.
   let q;
   if (Array.isArray(raw)) {
-    const [theme, level, text, choices, info] = raw;
-    q = { theme, level, q: text, choices, answer: 0, info };
+    const [theme, level, text, choices, info, difficulty] = raw;
+    q = { theme, level, q: text, choices, answer: 0, info, difficulty };
   } else if (raw && typeof raw === 'object') {
-    q = { theme: raw.theme, level: raw.level, q: raw.q || raw.question, choices: raw.choices, answer: Number.isInteger(raw.answer) ? raw.answer : 0, info: raw.info };
+    q = { theme: raw.theme, level: raw.level, q: raw.q || raw.question, choices: raw.choices, answer: Number.isInteger(raw.answer) ? raw.answer : 0, info: raw.info, difficulty: raw.difficulty };
   } else return null;
   if (!q.q || !Array.isArray(q.choices) || q.choices.length < 2 || q.answer >= Math.min(q.choices.length, 8)) {
     console.warn(`[contenu] question ignorée (${source} n°${i + 1}) : format incorrect`);
@@ -85,6 +91,7 @@ function normalizeQuestion(raw, i, source) {
     choices: q.choices.map((c) => String(c).trim()).slice(0, 8),
     answer: q.answer,
     ...parseInfo(q.info),
+    difficulty: parseDifficulty(q.difficulty),
   };
 }
 

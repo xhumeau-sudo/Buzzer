@@ -241,7 +241,7 @@
       const v = q.variants[lv];
       const two = v.choices.length > 4 || levels.length === 1;
       return `<div class="col ${reveal ? 'revealed' : ''}" data-n="${v.choices.length}">
-        <div class="col-head"><span class="emoji">${LEVELS[lv].icon}</span>${esc(LEVELS[lv].plural)}<span class="theme">${esc(v.theme)}</span></div>
+        <div class="col-head"><span class="emoji">${LEVELS[lv].icon}</span>${esc(LEVELS[lv].plural)}<span class="stars" title="Difficulté">${'★'.repeat(v.difficulty || 0)}</span><span class="theme">${esc(v.theme)}</span></div>
         <h2 class="q-text fit">${esc(v.text)}</h2>
         <div class="answers ${two ? 'two' : ''}">${v.choices.map((c, i) => `<div class="ans choice-${i % 8} ${reveal && i === v.correct ? 'good' : ''}"><span class="shape"></span><span class="fit-a">${esc(c)}</span>${reveal && i === v.correct ? '<span class="tick">✅</span>' : ''}</div>`).join('')}</div>
         ${reveal && v.info ? `<div class="info">${Buzzer.infoHtml(v.info, v.infoType)}</div>` : ''}
@@ -375,7 +375,7 @@
       const q = state.question;
       const timer = $('#timer');
       if (timer && state.phase === 'question' && q) {
-        const total = state.round && ({ culture: 20, zoom: 20, images: 20, blindtest: 25, buzzer: 30 }[state.round.type] || 20) * 1000;
+        const total = state.questionMs || 20000;
         const frozen = q.buzz && q.buzz.current;
         const ratio = rem == null ? 1 : Math.min(1, rem / total);
         const secs = rem == null ? '' : Math.ceil(rem / 1000);

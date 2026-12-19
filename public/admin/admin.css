@@ -76,3 +76,14 @@ section { display: flex; flex-direction: column; gap: 12px; }
 .themes button { background: var(--bg2); border: 2px solid var(--line); border-radius: 999px; padding: 8px 14px; min-height: 40px; font-weight: 700; font-size: 14px; color: var(--muted); text-decoration: line-through; }
 .themes button[aria-pressed=true] { border-color: var(--gold); background: var(--card2); color: var(--text); text-decoration: none; }
 .themes button[aria-pressed=true]::before { content: "✓ "; color: var(--gold); }
+
+.stack { display: grid; gap: 8px; }
+.field.inline { flex-direction: row; align-items: center; gap: 10px; }
+.field.inline > span { flex: 0 0 96px; }
+.field.inline > select { flex: 1; }
+@media (max-width: 360px) {
+  .round { grid-template-columns: 1fr 56px; }
+  .round .r2 { grid-template-columns: repeat(3, 1fr); }
+  .round .r2 select { grid-column: 1 / -1; }
+  .round select { font-size: 13px; padding: 6px 4px 6px 6px; }
+}

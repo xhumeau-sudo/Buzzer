@@ -43,6 +43,7 @@ function lib(extra = {}) {
 function make(opts = {}) {
   const clock = fakeClock();
   const game = new Game({ content: lib(opts.content), timers: clock.timers, now: clock.now });
+  game.difficulty = { enfant: 1, ado: 1, adulte: 1 }; // les tests de points supposent des questions faciles
   return { game, clock };
 }
 
@@ -164,6 +165,41 @@ test('thèmes écartés par l’animateur : jamais tirés en « tous les thèmes
     assert.ok(keep.includes(game.current.variants.adulte.theme), 'thème écarté tiré : ' + game.current.variants.adulte.theme);
     game.next(); game.next();
   }
+});
+
+test('difficulté : réglable par niveau, points ×1,5 et ×2, repli sur la plus proche', () => {
+  const { game, clock } = make();
+  const k = game.join({ name: 'K', level: 'enfant' });
+  const a = game.join({ name: 'A', level: 'adulte' });
+  game.setConfig({ rounds: [{ type: 'culture', count: 40, theme: '' }], autoAdvance: false, difficulty: { enfant: 2, adulte: 3 }, answerTime: 10 });
+  assert.strictEqual(game.difficulty.ado, 1, 'un niveau non précisé garde son réglage');
+  game.start();
+  clock.advance(5000);
+  assert.strictEqual(game.current.duration, 10000);
+  assert.strictEqual(game.current.variants.enfant.difficulty, 2);
+  assert.strictEqual(game.current.variants.adulte.difficulty, 3);
+  assert.strictEqual(game.tvView().questionMs, 10000);
+  game.answer(k.id, game.current.variants.enfant.correct);
+  game.answer(a.id, game.current.variants.adulte.correct);
+  assert.strictEqual(game.players.get(k.id).score, 1500);
+  assert.strictEqual(game.players.get(a.id).score, 2000);
+  // Quand le stock « difficile » est épuisé, on passe au moyen avant de répéter.
+  const hard = game.content.questions.filter((q) => q.level === 'adulte' && q.difficulty === 3).length;
+  const seen = [3];
+  for (let i = 1; i <= hard; i++) { game.next(); game.next(); seen.push(game.current.variants.adulte.difficulty); }
+  assert.ok(seen.slice(0, hard).every((d) => d === 3));
+  assert.strictEqual(seen[hard], 2);
+});
+
+test('difficulté progressive : facile au début, difficile à la fin', () => {
+  const { game, clock } = make();
+  game.join({ name: 'A', level: 'adulte' });
+  game.setConfig({ rounds: [{ type: 'culture', count: 9, theme: '' }], autoAdvance: false, difficulty: { adulte: 'prog' } });
+  game.start();
+  clock.advance(5000);
+  const seen = [];
+  for (let i = 0; i < 9; i++) { seen.push(game.current.variants.adulte.difficulty); game.next(); game.next(); }
+  assert.deepStrictEqual(seen, [1, 1, 1, 2, 2, 2, 3, 3, 3]);
 });
 
 test('pas de répétition tant que le stock n’est pas épuisé', () => {
