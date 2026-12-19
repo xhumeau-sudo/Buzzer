@@ -7,9 +7,9 @@ Hébergé sur le NAS (Docker), sans compte ni installation pour les joueurs.
 
 | Adresse | Pour qui | Rôle |
 |---|---|---|
-| `http://NAS:8090/tv` | le PC branché en HDMI sur la télé | plateau de jeu (plein écran : F11) |
-| `http://NAS:8090/j` | chaque joueur, sur son téléphone | manette : réponses, buzzer |
-| `http://NAS:8090/admin` | l'animateur | lancer, piloter, régler (code animateur) |
+| `http://NAS:18110/tv` | le PC branché en HDMI sur la télé | plateau de jeu (plein écran : F11) |
+| `http://NAS:18110/j` | chaque joueur, sur son téléphone | manette : réponses, buzzer |
+| `http://NAS:18110/admin` | l'animateur | lancer, piloter, régler (code animateur) |
 
 Les joueurs scannent le QR code affiché sur la télé, tapent leur prénom, choisissent leur
 niveau (enfant jusqu'à 14 ans, ado de 15 à 20 ans, adulte) et leur avatar.
@@ -29,7 +29,7 @@ Points : de 500 à 1 000 selon la rapidité. En équipes, le score est la moyenn
 1. Copier ce dossier sur le NAS (par exemple `/volume1/docker/buzzer`).
 2. Dans `docker-compose.yml`, changer `ADMIN_PIN`.
 3. Container Manager → Projet → Créer → choisir le dossier → Construire et démarrer.
-4. Ouvrir `http://ADRESSE-DU-NAS:8090/tv` sur le PC relié à la télé.
+4. Ouvrir `http://ADRESSE-DU-NAS:18110/tv` sur le PC relié à la télé.
 
 Les téléphones doivent être sur le même Wi-Fi que le NAS (un QR code Wi-Fi pour les invités
 se règle dans la page animateur), ou passer par un proxy inversé HTTPS de DSM

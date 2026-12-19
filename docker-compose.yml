@@ -6,7 +6,8 @@ services:
     container_name: buzzer
     restart: unless-stopped
     ports:
-      - "8090:8090"
+      # Port du NAS à gauche (8090 y est déjà pris par qBittorrent), port du conteneur à droite.
+      - "18110:8090"
     environment:
       # Code de la page animateur (4 à 8 chiffres) — à changer.
       ADMIN_PIN: "1234"
