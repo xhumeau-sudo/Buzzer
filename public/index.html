@@ -17,8 +17,8 @@
   a .emoji { font-size: 34px; flex: none; }
   a b { display: block; font-size: 19px; }
   a span span { color: var(--muted); font-size: 14px; }
-  a.main { background: var(--gold); color: #1b1300; border-color: var(--gold); }
-  a.main span span { color: #1b1300cc; }
+  a.main { background: var(--gold); color: var(--on-accent); border-color: var(--gold); }
+  a.main span span { color: color-mix(in srgb, var(--on-accent) 80%, transparent); }
 </style>
 </head>
 <body>
@@ -29,5 +29,7 @@
   <a href="/tv"><span class="emoji">📺</span><span><b>Écran télé</b><span>À ouvrir sur le PC branché à la télé</span></span></a>
   <a href="/admin"><span class="emoji">🎤</span><span><b>Animateur</b><span>Lancer et piloter la partie</span></span></a>
 </main>
+<script src="/static/shared/common.js"></script>
+<script>fetch('/api/meta').then((r) => r.json()).then((m) => Buzzer.applyTheme(m.theme)).catch(() => {});</script>
 </body>
 </html>

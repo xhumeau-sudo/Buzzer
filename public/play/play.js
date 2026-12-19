@@ -22,6 +22,7 @@
   function loadMeta() {
     return fetch('/api/meta').then((r) => r.json()).then((m) => {
       meta = m;
+      Buzzer.applyTheme(m.theme);
       publicTeams = m.teams;
       if (!form.avatar) form.avatar = m.avatars[Math.floor(Math.random() * m.avatars.length)];
       if (!joined) renderJoin(m.phase !== 'lobby' ? 'Une partie est en cours : tu peux la rejoindre en route !' : undefined);

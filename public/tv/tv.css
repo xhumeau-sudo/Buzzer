@@ -177,8 +177,8 @@ body.idle { cursor: none; }
 }
 .res .emoji { font-size: 2.2rem; }
 .res b { color: var(--gold); }
-.res.first { background: var(--gold); color: #1b1300; }
-.res.first b { color: #1b1300; }
+.res.first { background: var(--gold); color: var(--on-accent); }
+.res.first b { color: var(--on-accent); }
 
 /* ---------- Scores ---------- */
 .board { flex: 1; display: grid; gap: 2.5rem; min-height: 0; }
@@ -227,7 +227,7 @@ body.idle { cursor: none; }
 @keyframes fall { to { transform: translateY(75rem) rotate(720deg); } }
 
 /* ---------- Superpositions ---------- */
-.overlay { position: fixed; inset: 0; background: #0b1020d9; display: grid; place-items: center; z-index: 50; backdrop-filter: blur(6px); }
+.overlay { position: fixed; inset: 0; background: color-mix(in srgb, var(--bg) 85%, transparent); display: grid; place-items: center; z-index: 50; backdrop-filter: blur(6px); }
 .overlay-card {
   background: var(--card); border: 1px solid var(--line); border-radius: 2rem; padding: 3rem 4rem;
   display: flex; flex-direction: column; align-items: center; gap: 1.2rem; text-align: center; max-width: 60rem;
@@ -239,7 +239,7 @@ body.idle { cursor: none; }
 .sound-btn:hover { border-color: var(--gold); }
 #pinInput { font-size: 3rem; text-align: center; width: 16rem; padding: .6rem; border-radius: 1rem; border: 2px solid var(--line); background: var(--bg2); letter-spacing: .3em; }
 .pin-actions { display: flex; gap: 1rem; }
-.btn { background: var(--gold); color: #1b1300; border: 0; border-radius: 1rem; padding: .8rem 2rem; font-size: 1.8rem; font-weight: 800; }
+.btn { background: var(--gold); color: var(--on-accent); border: 0; border-radius: 1rem; padding: .8rem 2rem; font-size: 1.8rem; font-weight: 800; }
 .btn.ghost { background: transparent; color: var(--text); border: 2px solid var(--line); }
 .keys { position: fixed; right: 1.5rem; bottom: 1rem; font-size: 1.2rem; color: var(--muted); opacity: .7; }
 
@@ -250,3 +250,15 @@ body.idle { cursor: none; }
 .buzzed .media-hint { color: #fff; font-size: 1.9rem; }
 
 .col-head .stars { color: var(--gold); letter-spacing: .1em; font-size: 1.3rem; }
+
+.col, .join-card, .media-box, .team-col, .overlay-card { box-shadow: var(--shadow); }
+.lobby-title, .final-title, .media-prompt { font-family: var(--font-title); }
+/* Noël : il neige doucement sur la télé */
+html[data-theme=noel] body::before {
+  content: ""; position: fixed; inset: 0; pointer-events: none; opacity: .45; z-index: 0;
+  background-image: radial-gradient(#fff 1.5px, transparent 2px), radial-gradient(#ffffffb0 2.5px, transparent 3px);
+  background-size: 140px 140px, 230px 230px; background-position: 0 0, 60px 0;
+  animation: snow 16s linear infinite;
+}
+@keyframes snow { to { background-position: 0 280px, 60px 230px; } }
+#stage { z-index: 1; }

@@ -202,6 +202,16 @@ test('difficulté progressive : facile au début, difficile à la fin', () => {
   assert.deepStrictEqual(seen, [1, 1, 1, 2, 2, 2, 3, 3, 3]);
 });
 
+test('ambiance : modifiable en cours de partie, valeur inconnue refusée', () => {
+  const { game } = make();
+  const p = game.join({ name: 'A' });
+  game.start();
+  game.setTheme('noel');
+  assert.strictEqual(game.tvView().theme, 'noel');
+  assert.strictEqual(game.playerView(p.id).theme, 'noel');
+  assert.throws(() => game.setTheme('disco'), /inconnue/);
+});
+
 test('pas de répétition tant que le stock n’est pas épuisé', () => {
   const { game, clock } = make();
   game.join({ name: 'A', level: 'enfant' });

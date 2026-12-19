@@ -79,6 +79,7 @@ function resolveDeezer() {
 }
 
 const game = new Game({ content: library });
+if (settings.theme) { try { game.setTheme(settings.theme); } catch { /* ancienne valeur */ } }
 // On retient les questions déjà posées d'une soirée à l'autre.
 for (const id of readList(USED_FILE)) game.used.add(id);
 let usedSaved = game.used.size;
@@ -139,6 +140,7 @@ app.get('/api/meta', (req, res) => {
     mode: game.mode,
     teams: game.mode === 'equipes' ? game.teams : [],
     phase: game.phase,
+    theme: game.theme,
   });
 });
 
@@ -215,6 +217,7 @@ const ADMIN_ACTIONS = {
   resume: () => game.resume(),
   skipRound: () => game.skipRound(),
   auto: (d) => game.setAutoAdvance(!!d.autoAdvance),
+  theme: (d) => { game.setTheme(d.theme); settings.theme = game.theme; saveSettings(); },
   flag: () => {
     const ids = game.currentIds();
     if (!ids.length) throw new Error('Aucune question affichée.');

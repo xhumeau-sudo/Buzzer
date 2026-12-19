@@ -15,7 +15,7 @@ input:focus, select:focus { outline: none; border-color: var(--gold); }
 #pin { text-align: center; font-size: 24px; letter-spacing: .3em; }
 .error { color: #ff8a8e; font-weight: 600; min-height: 1.2em; }
 
-.btn { background: var(--gold); color: #1b1300; border: 0; border-radius: 14px; padding: 12px 16px; font-size: 17px; font-weight: 800; min-height: 48px; }
+.btn { background: var(--gold); color: var(--on-accent); border: 0; border-radius: 14px; padding: 12px 16px; font-size: 17px; font-weight: 800; min-height: 48px; }
 .btn:disabled { opacity: .45; }
 .btn.big { font-size: 20px; min-height: 64px; width: 100%; }
 .btn.ghost { background: transparent; color: var(--text); border: 2px solid var(--line); }
@@ -87,3 +87,9 @@ section { display: flex; flex-direction: column; gap: 12px; }
   .round .r2 select { grid-column: 1 / -1; }
   .round select { font-size: 13px; padding: 6px 4px 6px 6px; }
 }
+
+.card { box-shadow: var(--shadow); }
+.skins { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.skins button { background: var(--b); border: 2px solid var(--line); border-radius: 12px; padding: 10px 6px; min-height: 64px; font-weight: 700; font-size: 14px; color: #fff; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.skins button i { width: 28px; height: 10px; border-radius: 99px; background: var(--a); }
+.skins button[aria-pressed=true] { border-color: var(--a); box-shadow: 0 0 0 2px var(--a); }

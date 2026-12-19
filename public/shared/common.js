@@ -9,7 +9,9 @@
 
   B.esc = (s) => String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+    // Espaces insécables à la française : jamais de « ? » seul à la ligne.
+    .replace(/ ([?!:;»])/g, '\u00a0$1').replace(/« /g, '«\u00a0');
 
   B.LEVELS = {
     enfant: { label: 'Enfant', plural: 'Enfants', icon: '🧸' },
@@ -25,6 +27,21 @@
     const t = B.INFO[type] || B.INFO['saviez-vous'];
     return `<span class="emoji">${t.icon}</span> <b>${t.label}</b> ${B.esc(text)}`;
   };
+  B.THEMES = [
+    { id: 'soiree', label: 'Soirée', bg: '#0b1020', accent: '#f5c24c' },
+    { id: 'pro', label: 'Pro', bg: '#0e1116', accent: '#4c9aff' },
+    { id: 'funky', label: 'Funky', bg: '#1a0b3b', accent: '#ffe600' },
+    { id: 'noel', label: 'Noël', bg: '#0c2318', accent: '#f2c14e' },
+    { id: 'amis', label: 'Entre amis', bg: '#1f1410', accent: '#ff8a3d' },
+    { id: 'girly', label: 'Girly', bg: '#2b0a2a', accent: '#ff7ac8' },
+  ];
+  B.applyTheme = (id) => {
+    const t = B.THEMES.find((x) => x.id === id) || B.THEMES[0];
+    if (document.documentElement.dataset.theme === t.id) return;
+    document.documentElement.dataset.theme = t.id;
+    const m = document.querySelector('meta[name=theme-color]');
+    if (m) m.content = t.bg;
+  };
   B.LEVEL_ORDER = ['enfant', 'ado', 'adulte'];
 
   B.storage = {
@@ -35,7 +52,7 @@
 
   // Horloge synchronisée avec le serveur (les minuteries restent justes même si l'heure du téléphone est fausse).
   let offset = 0;
-  B.syncClock = (state) => { if (state && state.serverNow) offset = state.serverNow - Date.now(); };
+  B.syncClock = (state) => { if (state && state.serverNow) offset = state.serverNow - Date.now(); if (state && state.theme) B.applyTheme(state.theme); };
   B.now = () => Date.now() + offset;
   B.remainingMs = (state) => {
     if (!state) return null;

@@ -27,6 +27,7 @@ const BUZZ_DELAYS = { enfant: 0, ado: 2, adulte: 4 };
 const DIFFICULTY_MODES = [1, 2, 3, 'mix', 'prog'];
 const DIFFICULTY_POINTS = { 1: 1, 2: 1.5, 3: 2 };
 const ANSWER_TIMES = [10, 15, 20, 30];
+const THEMES = ['soiree', 'pro', 'funky', 'noel', 'amis', 'girly'];
 const EXTRA_TIME = { blindtest: 5, buzzer: 10 };
 
 const TEAM_PRESETS = [
@@ -79,6 +80,7 @@ class Game {
     this.choiceCounts = { ...CHOICES_BY_LEVEL };
     this.buzzDelays = { ...BUZZ_DELAYS };
     this.difficulty = { enfant: 'mix', ado: 'mix', adulte: 'mix' };
+    this.theme = 'soiree'; // ambiance visuelle
     this.answerTime = 20; // secondes pour répondre à un QCM
     this.themesOff = new Set(); // thèmes de culture générale écartés par l'animateur
     this.rounds = this.defaultRounds();
@@ -522,6 +524,13 @@ class Game {
     }
   }
 
+  // Ambiance visuelle : modifiable à tout moment, même en cours de partie.
+  setTheme(theme) {
+    if (!THEMES.includes(theme)) throw new Error('Ambiance inconnue.');
+    this.theme = theme;
+    this.changed('config');
+  }
+
   setAutoAdvance(on) {
     this.autoAdvance = !!on;
     // Si on repasse en automatique pendant un écran figé, on relance l'enchaînement.
@@ -716,6 +725,7 @@ class Game {
     }
     return {
       phase: this.phase,
+      theme: this.theme,
       mode: this.mode,
       round: this.roundInfo(),
       rounds: this.rounds.map((r) => ({ ...r, label: ROUND_TYPES[r.type].label, icon: ROUND_TYPES[r.type].icon })),
@@ -778,6 +788,7 @@ class Game {
     const me = ranking.players.find((x) => x.id === id);
     return {
       phase: this.phase,
+      theme: this.theme,
       mode: this.mode,
       me: { id: p.id, name: p.name, avatar: p.avatar, level: p.level, team: p.team, score: p.score, rank: me ? me.rank : null, of: ranking.players.length },
       teams: this.teams,
@@ -813,4 +824,4 @@ class Game {
   }
 }
 
-module.exports = { Game, LEVELS, LEVEL_LABELS, LEVEL_ICONS, ROUND_TYPES, BUZZER_SOURCES, BUZZ_DELAYS, AVATARS, TEAM_PRESETS, CHOICES_BY_LEVEL, shuffle, cleanName };
+module.exports = { Game, LEVELS, LEVEL_LABELS, LEVEL_ICONS, ROUND_TYPES, BUZZER_SOURCES, BUZZ_DELAYS, THEMES, AVATARS, TEAM_PRESETS, CHOICES_BY_LEVEL, shuffle, cleanName };

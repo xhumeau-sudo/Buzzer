@@ -206,7 +206,7 @@
   // ---------- Onglet Réglages ----------
   function renderSetup() {
     const s = state;
-    const key = JSON.stringify([draft, dirty, s.phase, s.availability, s.themes, s.counts, s.wifi, s.deezer]);
+    const key = JSON.stringify([draft, dirty, s.phase, s.availability, s.themes, s.counts, s.wifi, s.deezer, s.theme]);
     if (key === keys.setup) return;
     // On évite de reconstruire le formulaire pendant la saisie.
     const active = document.activeElement;
@@ -268,6 +268,12 @@
       </fieldset>
 
       <div class="card">
+        <h2>Ambiance</h2>
+        <p class="hint">Change l’apparence de la télé et des téléphones, même en cours de partie.</p>
+        <div class="skins">${Buzzer.THEMES.map((t) => `<button type="button" data-skin="${t.id}" aria-pressed="${s.theme === t.id}" style="--a:${t.accent};--b:${t.bg}"><i></i>${esc(t.label)}</button>`).join('')}</div>
+      </div>
+
+      <div class="card">
         <h2>Contenu disponible</h2>
         <div class="kv"><span>🧠 Questions de culture générale</span><b>${s.counts.questions}</b></div>
         <div class="kv"><span>🔍 Zooms mystère</span><b>${s.counts.zoom}</b></div>
@@ -304,7 +310,8 @@
   setup.addEventListener('click', async (e) => {
     const t = e.target.closest('button');
     if (!t) return;
-    if (t.dataset.mode) { draft.mode = t.dataset.mode; touch(); }
+    if (t.dataset.skin) { act('theme', { theme: t.dataset.skin }); }
+    else if (t.dataset.mode) { draft.mode = t.dataset.mode; touch(); }
     else if (t.dataset.theme !== undefined) {
       const th = t.dataset.theme;
       draft.themesOff = draft.themesOff.includes(th) ? draft.themesOff.filter((x) => x !== th) : [...draft.themesOff, th];

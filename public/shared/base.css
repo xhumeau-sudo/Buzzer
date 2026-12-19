@@ -21,6 +21,11 @@
   --c6: #159aa8;
   --c7: #d6478f;
   --radius: 18px;
+  --on-accent: var(--on-accent);
+  --brand-grad: linear-gradient(90deg, #ffd66b, #f59e42 45%, #ff6b6b);
+  --bg-fx: radial-gradient(1200px 700px at 15% -10%, #24346b55, transparent 60%), radial-gradient(900px 600px at 110% 110%, #6b1f2e44, transparent 60%);
+  --font-title: var(--font);
+  --shadow: 0 10px 30px #00000040;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
   --emoji: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
 }
@@ -30,10 +35,8 @@ html, body { margin: 0; height: 100%; }
 body {
   font-family: var(--font);
   color: var(--text);
-  background:
-    radial-gradient(1200px 700px at 15% -10%, #24346b55, transparent 60%),
-    radial-gradient(900px 600px at 110% 110%, #6b1f2e44, transparent 60%),
-    var(--bg);
+  background: var(--bg-fx), var(--bg);
+  background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   overflow-wrap: anywhere;
@@ -47,7 +50,8 @@ button { cursor: pointer; }
 .brand {
   font-weight: 900;
   letter-spacing: -0.02em;
-  background: linear-gradient(90deg, #ffd66b, #f59e42 45%, #ff6b6b);
+  background: var(--brand-grad);
+  font-family: var(--font-title);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -94,4 +98,41 @@ button { cursor: pointer; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+
+h1, .round-title, .overlay-title { font-family: var(--font-title); }
+
+/* ---------- Ambiances (choisies par l'animateur) ---------- */
+html[data-theme=pro] {
+  --bg: #0e1116; --bg2: #151a22; --card: #1a202a; --card2: #232b38; --line: #2f3947;
+  --text: #eef1f5; --muted: #98a2b3; --gold: #4c9aff; --on-accent: #04142b; --radius: 10px;
+  --brand-grad: linear-gradient(90deg, #f2f6fc, #8fbfff);
+  --bg-fx: linear-gradient(180deg, #141a24, #0e1116 60%);
+}
+html[data-theme=funky] {
+  --bg: #1a0b3b; --bg2: #24104f; --card: #2d1663; --card2: #3a1d7d; --line: #5a35b0;
+  --text: #ffffff; --muted: #c9b8f5; --gold: #ffe600; --on-accent: #1a0b3b;
+  --brand-grad: linear-gradient(90deg, #ffe600, #ff4fd8 50%, #29e6ff);
+  --bg-fx: radial-gradient(#ffffff14 2px, transparent 2.5px) 0 0 / 28px 28px, radial-gradient(900px 600px at 0% 0%, #ff4fd855, transparent 60%), radial-gradient(900px 600px at 100% 100%, #29e6ff44, transparent 60%);
+  --font-title: "Arial Rounded MT Bold", ui-rounded, "Trebuchet MS", var(--font);
+}
+html[data-theme=noel] {
+  --bg: #0c2318; --bg2: #12301f; --card: #173b28; --card2: #1f4c33; --line: #2f6a48;
+  --text: #fdf8ee; --muted: #b5cdbd; --gold: #f2c14e; --on-accent: #2a1a00;
+  --brand-grad: linear-gradient(90deg, #f2c14e, #fff3c4 50%, #ff6b6b);
+  --bg-fx: radial-gradient(1000px 600px at 100% 0%, #b3202a66, transparent 60%), radial-gradient(900px 600px at 0% 100%, #f2c14e26, transparent 60%);
+  --font-title: Georgia, "Times New Roman", serif;
+}
+html[data-theme=amis] {
+  --bg: #1f1410; --bg2: #2a1b15; --card: #33211a; --card2: #432b21; --line: #6b4534;
+  --text: #fff5ea; --muted: #d9b9a3; --gold: #ff8a3d; --on-accent: #2b0f00;
+  --brand-grad: linear-gradient(90deg, #ffb347, #ff8a3d 50%, #2ec4b6);
+  --bg-fx: radial-gradient(1000px 600px at 0% 0%, #ff8a3d40, transparent 60%), radial-gradient(900px 600px at 100% 100%, #2ec4b638, transparent 60%);
+}
+html[data-theme=girly] {
+  --bg: #2b0a2a; --bg2: #3a0f38; --card: #471446; --card2: #5a1a58; --line: #8a3a86;
+  --text: #fff0fa; --muted: #f0b8de; --gold: #ff7ac8; --on-accent: #3a0030;
+  --brand-grad: linear-gradient(90deg, #ff9bd8, #ffd1ef 50%, #c9a0ff);
+  --bg-fx: radial-gradient(#ffffff12 1.5px, transparent 2px) 0 0 / 36px 36px, radial-gradient(1000px 600px at 100% 0%, #ff7ac84d, transparent 60%), radial-gradient(900px 600px at 0% 100%, #c9a0ff40, transparent 60%);
+  --font-title: ui-rounded, "Arial Rounded MT Bold", "Trebuchet MS", var(--font);
 }
