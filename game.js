@@ -122,7 +122,7 @@ class Game {
   }
 
   setConfig({ mode, teamCount, teamNames, rounds, autoAdvance, choiceCounts, buzzDelays, themesOff, difficulty, answerTime } = {}) {
-    if (this.phase !== 'lobby') throw new Error('La configuration se change avant de lancer la partie.');
+    if (this.phase !== 'lobby' && this.phase !== 'final') throw new Error('La configuration se change avant de lancer la partie.');
     if (mode === 'solo' || mode === 'equipes') this.mode = mode;
     if (Number.isInteger(teamCount) && teamCount >= 2 && teamCount <= 4) {
       this.teams = TEAM_PRESETS.slice(0, teamCount).map((t, i) => ({ id: 't' + i, ...t, name: (this.teams[i] && this.teams[i].name) || t.name }));

@@ -214,7 +214,7 @@
     if (active && $('#tab-setup').contains(active) && ['INPUT', 'SELECT'].includes(active.tagName) && keys.setup) return;
     keys.setup = key;
     const el = $('#tab-setup');
-    const locked = s.phase !== 'lobby';
+    const locked = s.phase !== 'lobby' && s.phase !== 'final'; // une partie terminée (podium) ne bloque plus les réglages
     const d = draft;
     const typeOptions = (cur) => Object.entries(s.roundTypes).map(([id, t]) => `<option value="${id}" ${id === cur ? 'selected' : ''} ${s.availability[id] ? '' : 'disabled'}>${t.icon} ${t.label}${s.availability[id] ? '' : ' (aucun contenu)'}</option>`).join('');
     const themeOptions = (r) => {
