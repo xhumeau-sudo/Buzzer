@@ -175,7 +175,7 @@
         </div>
         <div class="lobby-main">
           <h1 class="lobby-title brand">Le grand quiz</h1>
-          <p class="lobby-sub">Prends ton téléphone, choisis ton avatar et ton niveau !</p>
+          <p class="lobby-sub">Prends ton téléphone, choisis ton avatar et ton niveau !</p>
           ${list}
           <div class="rounds-row">${state.rounds.map((r, i) => `<span class="pill">${i + 1}. ${esc(r.icon)} ${esc(r.label)}${r.theme ? ' · ' + esc(r.theme) : ''}</span>`).join('')}</div>
           <div class="waiting">En attente de l’animateur…</div>
@@ -191,7 +191,7 @@
       zoom: 'Devinez ce qui se cache derrière le flou',
       images: 'La photo se dévoile petit à petit',
       blindtest: 'Écoutez bien… et trouvez le morceau',
-      buzzer: 'Le premier qui buzze répond à voix haute !',
+      buzzer: 'Le premier qui buzze répond à voix haute !',
     }[r.type];
     el.innerHTML = `${topbar()}
       <div class="center">
@@ -213,7 +213,7 @@
     const byId = new Map(state.ranking.players.map((p) => [p.id, p]));
     if (q.buzz) {
       const ex = q.buzz.excluded.map((id) => byId.get(id)).filter(Boolean);
-      return `<div class="answered">${ex.length ? `<span class="lbl">Déjà raté :</span>${ex.map((p) => `<span class="emoji" title="${esc(p.name)}">${esc(p.avatar)}</span>`).join('')}` : q.buzz.current ? '' : '<span class="lbl">Appuyez sur votre buzzer !</span>'}</div>`;
+      return `<div class="answered">${ex.length ? `<span class="lbl">Déjà raté :</span>${ex.map((p) => `<span class="emoji" title="${esc(p.name)}">${esc(p.avatar)}</span>`).join('')}` : q.buzz.current ? '' : '<span class="lbl">Appuyez sur votre buzzer !</span>'}</div>`;
     }
     const total = state.ranking.players.filter((p) => p.connected).length;
     return `<div class="answered"><span class="lbl">${q.answered.length}/${total} ont répondu</span>${q.answered.map((id) => byId.get(id)).filter(Boolean).map((p) => `<span class="emoji" title="${esc(p.name)}">${esc(p.avatar)}</span>`).join('')}</div>`;
@@ -265,10 +265,10 @@
     if (reveal) {
       side = `<div class="answer-label">${esc(q.answerLabel || '')}</div>`;
     } else if (buzz && buzz.current) {
-      side = `<div class="buzzed"><div class="emoji">${esc(buzz.current.avatar)}</div><div class="nm">${esc(buzz.current.name)}</div><div class="media-hint">a buzzé ! Réponds à voix haute…</div></div>`;
+      side = `<div class="buzzed"><div class="emoji">${esc(buzz.current.avatar)}</div><div class="nm">${esc(buzz.current.name)}</div><div class="media-hint">a buzzé ! Réponds à voix haute…</div></div>`;
     } else {
       const counts = state.choiceCounts || {};
-      side = `<h2 class="media-prompt">${esc(v.text)}</h2><div class="media-hint">${buzz ? 'Buzzez sur votre téléphone ! Les plus jeunes peuvent buzzer en premier.' : `Réponds sur ton téléphone : ${LEVEL_ORDER.filter((lv) => q.variants[lv]).map((lv) => `${LEVELS[lv].icon} ${counts[lv] || ''} choix`).join(' · ')}`}</div>`;
+      side = `<h2 class="media-prompt">${esc(v.text)}</h2><div class="media-hint">${buzz ? 'Buzzez sur votre téléphone ! Les plus jeunes peuvent buzzer en premier.' : `Réponds sur ton téléphone : ${LEVEL_ORDER.filter((lv) => q.variants[lv]).map((lv) => `${LEVELS[lv].icon} ${counts[lv] || ''} choix`).join(' · ')}`}</div>`;
     }
     el.innerHTML = `${head}<div class="q-wrap"><div class="media-q">
       <div class="media-box ${reveal ? 'revealed' : ''}" id="mediaBox">${mediaHtml(q, reveal)}</div>
@@ -324,7 +324,7 @@
     const steps = top.map((p, i) => `<div class="step p${i + 1}"><div class="emoji">${esc(p.avatar)}</div><div class="nm">${esc(p.name)}</div><div class="sc">${fmt(p.score)} pts</div><div class="block">${i + 1}</div></div>`).join('');
     const teamLine = state.mode === 'equipes' && teams.length
       ? `<div class="final-teams">🏆 Équipe gagnante : <b style="color:${esc(teams[0].color)}">${esc(teams[0].name)}</b> (${fmt(teams[0].score)} pts de moyenne)</div>` : '';
-    el.innerHTML = `${topbar()}<h1 class="final-title brand">Bravo à tous !</h1>${teamLine}<div class="podium">${steps}</div>`;
+    el.innerHTML = `${topbar()}<h1 class="final-title brand">Bravo à tous !</h1>${teamLine}<div class="podium">${steps}</div>`;
     confetti();
   }
 

@@ -81,6 +81,7 @@ class Game {
     this.buzzDelays = { ...BUZZ_DELAYS };
     this.difficulty = { enfant: 'mix', ado: 'mix', adulte: 'mix' };
     this.theme = 'soiree'; // ambiance visuelle
+    this.background = 'scene'; // 'scene' (décor de l'ambiance), 'none' (uni) ou adresse d'une image
     this.answerTime = 20; // secondes pour répondre à un QCM
     this.themesOff = new Set(); // thèmes de culture générale écartés par l'animateur
     this.rounds = this.defaultRounds();
@@ -531,6 +532,11 @@ class Game {
     this.changed('config');
   }
 
+  setBackground(value) {
+    this.background = value;
+    this.changed('config');
+  }
+
   setAutoAdvance(on) {
     this.autoAdvance = !!on;
     // Si on repasse en automatique pendant un écran figé, on relance l'enchaînement.
@@ -726,6 +732,7 @@ class Game {
     return {
       phase: this.phase,
       theme: this.theme,
+      background: this.background,
       mode: this.mode,
       round: this.roundInfo(),
       rounds: this.rounds.map((r) => ({ ...r, label: ROUND_TYPES[r.type].label, icon: ROUND_TYPES[r.type].icon })),
@@ -789,6 +796,7 @@ class Game {
     return {
       phase: this.phase,
       theme: this.theme,
+      background: this.background,
       mode: this.mode,
       me: { id: p.id, name: p.name, avatar: p.avatar, level: p.level, team: p.team, score: p.score, rank: me ? me.rank : null, of: ranking.players.length },
       teams: this.teams,

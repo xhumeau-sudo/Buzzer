@@ -17,7 +17,7 @@ const PORT = parseInt(process.env.PORT, 10) || 8090;
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 
-for (const sub of ['', 'questions', 'images', 'blindtest']) fs.mkdirSync(path.join(DATA_DIR, sub), { recursive: true });
+for (const sub of ['', 'questions', 'images', 'blindtest', 'fonds']) fs.mkdirSync(path.join(DATA_DIR, sub), { recursive: true });
 
 // ---------- Réglages (code animateur, Wi-Fi invités) ----------
 function loadSettings() {
@@ -79,6 +79,7 @@ function resolveDeezer() {
 }
 
 const game = new Game({ content: library });
+if (settings.background) game.background = settings.background;
 if (settings.theme) { try { game.setTheme(settings.theme); } catch { /* ancienne valeur */ } }
 // On retient les questions déjà posées d'une soirée à l'autre.
 for (const id of readList(USED_FILE)) game.used.add(id);
@@ -110,6 +111,7 @@ app.use('/static', express.static(pub, { maxAge: '1h' }));
 app.get('/static/socket.io.min.js', (req, res) => res.sendFile(path.join(__dirname, 'node_modules', 'socket.io', 'client-dist', 'socket.io.min.js')));
 
 app.use('/media/images', express.static(path.join(DATA_DIR, 'images'), { maxAge: '1d', dotfiles: 'ignore' }));
+app.use('/media/fonds', express.static(path.join(DATA_DIR, 'fonds'), { maxAge: '1d', dotfiles: 'ignore' }));
 app.use('/media/blindtest', express.static(path.join(DATA_DIR, 'blindtest'), { maxAge: '1d', dotfiles: 'ignore' }));
 app.get('/media/deezer/:id', async (req, res) => {
   if (!/^\d+$/.test(req.params.id)) return res.status(400).end();
@@ -141,6 +143,7 @@ app.get('/api/meta', (req, res) => {
     teams: game.mode === 'equipes' ? game.teams : [],
     phase: game.phase,
     theme: game.theme,
+    background: game.background,
   });
 });
 
@@ -183,6 +186,7 @@ function broadcast() {
   io.to('tv').emit('state', tv);
   const admin = game.adminView();
   admin.wifi = { ...settings.wifi };
+  admin.backgrounds = content.loadBackgrounds(DATA_DIR);
   admin.deezer = { online: deezer.online, tracks: deezerTracks.length };
   io.to('admin').emit('state', admin);
   for (const [, s] of io.of('/').sockets) {
@@ -217,6 +221,13 @@ const ADMIN_ACTIONS = {
   resume: () => game.resume(),
   skipRound: () => game.skipRound(),
   auto: (d) => game.setAutoAdvance(!!d.autoAdvance),
+  background: (d) => {
+    const v = String(d.value || '');
+    if (v !== 'scene' && v !== 'none' && !content.loadBackgrounds(DATA_DIR).some((b) => b.src === v)) throw new Error('Image de fond introuvable.');
+    game.setBackground(v);
+    settings.background = v;
+    saveSettings();
+  },
   theme: (d) => { game.setTheme(d.theme); settings.theme = game.theme; saveSettings(); },
   flag: () => {
     const ids = game.currentIds();

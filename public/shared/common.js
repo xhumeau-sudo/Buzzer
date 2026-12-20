@@ -19,7 +19,7 @@
     adulte: { label: 'Adulte', plural: 'Adultes', icon: '👔' },
   };
   B.INFO = {
-    'saviez-vous': { icon: '💡', label: 'Le saviez-vous ?' },
+    'saviez-vous': { icon: '💡', label: 'Le saviez-vous ?' },
     anecdote: { icon: '📖', label: 'Anecdote' },
     blague: { icon: '😄', label: 'Blague' },
   };
@@ -42,6 +42,15 @@
     const m = document.querySelector('meta[name=theme-color]');
     if (m) m.content = t.bg;
   };
+  // Fond d'écran : décor illustré de l'ambiance, image perso, ou fond uni.
+  B.applyBackground = (value, theme) => {
+    const root = document.documentElement;
+    if (B.noBackground || !value || value === 'none') { delete root.dataset.bg; root.style.removeProperty('--bg-photo'); return; }
+    const scene = value === 'scene';
+    const url = scene ? `/static/shared/fonds/${B.THEMES.some((t) => t.id === theme) ? theme : 'soiree'}.svg` : value;
+    root.dataset.bg = scene ? 'scene' : 'photo';
+    root.style.setProperty('--bg-photo', `url("${url}")`);
+  };
   B.LEVEL_ORDER = ['enfant', 'ado', 'adulte'];
 
   B.storage = {
@@ -52,7 +61,7 @@
 
   // Horloge synchronisée avec le serveur (les minuteries restent justes même si l'heure du téléphone est fausse).
   let offset = 0;
-  B.syncClock = (state) => { if (state && state.serverNow) offset = state.serverNow - Date.now(); if (state && state.theme) B.applyTheme(state.theme); };
+  B.syncClock = (state) => { if (state && state.serverNow) offset = state.serverNow - Date.now(); if (state && state.theme) { B.applyTheme(state.theme); B.applyBackground(state.background, state.theme); } };
   B.now = () => Date.now() + offset;
   B.remainingMs = (state) => {
     if (!state) return null;

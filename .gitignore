@@ -4,8 +4,10 @@ data/*
 !data/images/
 !data/blindtest/
 !data/questions/
+!data/fonds/
 data/images/*
 data/blindtest/*
 data/questions/*
+data/fonds/*
 !data/**/.gitkeep
 !data/**/LISEZMOI.txt

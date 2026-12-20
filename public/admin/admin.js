@@ -3,6 +3,7 @@
   'use strict';
   const { $, $$, esc, LEVELS, LEVEL_ORDER, fmt } = Buzzer;
 
+  Buzzer.noBackground = true; // la page animateur reste sobre pour rester lisible
   const socket = Buzzer.connect({ role: 'admin' });
   let state = null;
   let tab = 'game';
@@ -129,7 +130,7 @@
       html += `<div class="card"><label class="check"><input type="checkbox" id="auto" ${s.autoAdvance ? 'checked' : ''}> Enchaîner automatiquement</label>
         <p class="hint">Décoché : c’est toi qui passes à la suite après chaque réponse.</p>
         <div class="grid2">
-          ${s.phase !== 'final' ? '<button class="btn ghost sm" data-act="endGame" data-confirm="Terminer la partie et afficher le podium ?">Terminer (podium)</button>' : '<span></span>'}
+          ${s.phase !== 'final' ? '<button class="btn ghost sm" data-act="endGame" data-confirm="Terminer la partie et afficher le podium ?">Terminer (podium)</button>' : '<span></span>'}
           <button class="btn ghost sm" data-act="lobby" data-confirm="Revenir à la salle d’attente ? Les scores seront remis à zéro.">Nouvelle partie</button>
         </div></div>`;
     }
@@ -192,7 +193,7 @@
           ${teams ? `<select data-id="${p.id}" data-field="team" aria-label="Équipe de ${esc(p.name)}">${s.teams.map((t) => `<option value="${t.id}" ${p.team === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}
           <button class="btn ghost sm icon" data-act="player" data-id="${p.id}" data-delta="-100" aria-label="Retirer 100 points à ${esc(p.name)}">−100</button>
           <button class="btn ghost sm icon" data-act="player" data-id="${p.id}" data-delta="100" aria-label="Ajouter 100 points à ${esc(p.name)}">+100</button>
-          <button class="btn ghost sm icon" data-act="kick" data-id="${p.id}" data-confirm="Retirer ${esc(p.name)} de la partie ?" aria-label="Retirer ${esc(p.name)}">🗑</button>
+          <button class="btn ghost sm icon" data-act="kick" data-id="${p.id}" data-confirm="Retirer ${esc(p.name)} de la partie ?" aria-label="Retirer ${esc(p.name)}">🗑</button>
         </div>
       </div>`).join('');
   }
@@ -206,7 +207,7 @@
   // ---------- Onglet Réglages ----------
   function renderSetup() {
     const s = state;
-    const key = JSON.stringify([draft, dirty, s.phase, s.availability, s.themes, s.counts, s.wifi, s.deezer, s.theme]);
+    const key = JSON.stringify([draft, dirty, s.phase, s.availability, s.themes, s.counts, s.wifi, s.deezer, s.theme, s.background, s.backgrounds]);
     if (key === keys.setup) return;
     // On évite de reconstruire le formulaire pendant la saisie.
     const active = document.activeElement;
@@ -271,6 +272,13 @@
         <h2>Ambiance</h2>
         <p class="hint">Change l’apparence de la télé et des téléphones, même en cours de partie.</p>
         <div class="skins">${Buzzer.THEMES.map((t) => `<button type="button" data-skin="${t.id}" aria-pressed="${s.theme === t.id}" style="--a:${t.accent};--b:${t.bg}"><i></i>${esc(t.label)}</button>`).join('')}</div>
+        <h3>Fond d’écran</h3>
+        <div class="bgs">
+          <button type="button" data-bg="scene" aria-pressed="${s.background === 'scene'}"><span class="thumb" style="background-image:url('/static/shared/fonds/${esc(s.theme)}.svg')"></span>Décor</button>
+          <button type="button" data-bg="none" aria-pressed="${s.background === 'none'}"><span class="thumb plain"></span>Uni</button>
+          ${(s.backgrounds || []).map((b) => `<button type="button" data-bg="${esc(b.src)}" aria-pressed="${s.background === b.src}"><span class="thumb" style="background-image:url('${esc(b.src)}')"></span>${esc(b.name)}</button>`).join('')}
+        </div>
+        <p class="hint">Pour tes propres images : dépose-les dans le dossier « fonds » de Buzzer sur le NAS, puis rouvre cet onglet.</p>
       </div>
 
       <div class="card">
@@ -311,6 +319,7 @@
     const t = e.target.closest('button');
     if (!t) return;
     if (t.dataset.skin) { act('theme', { theme: t.dataset.skin }); }
+    else if (t.dataset.bg) { act('background', { value: t.dataset.bg }); }
     else if (t.dataset.mode) { draft.mode = t.dataset.mode; touch(); }
     else if (t.dataset.theme !== undefined) {
       const th = t.dataset.theme;

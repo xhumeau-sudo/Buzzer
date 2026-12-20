@@ -30,6 +30,6 @@
   <a href="/admin"><span class="emoji">🎤</span><span><b>Animateur</b><span>Lancer et piloter la partie</span></span></a>
 </main>
 <script src="/static/shared/common.js"></script>
-<script>fetch('/api/meta').then((r) => r.json()).then((m) => Buzzer.applyTheme(m.theme)).catch(() => {});</script>
+<script>fetch('/api/meta').then((r) => r.json()).then((m) => { Buzzer.applyTheme(m.theme); Buzzer.applyBackground(m.background, m.theme); }).catch(() => {});</script>
 </body>
 </html>

@@ -93,3 +93,9 @@ section { display: flex; flex-direction: column; gap: 12px; }
 .skins button { background: var(--b); border: 2px solid var(--line); border-radius: 12px; padding: 10px 6px; min-height: 64px; font-weight: 700; font-size: 14px; color: #fff; display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .skins button i { width: 28px; height: 10px; border-radius: 99px; background: var(--a); }
 .skins button[aria-pressed=true] { border-color: var(--a); box-shadow: 0 0 0 2px var(--a); }
+
+.bgs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.bgs button { background: var(--bg2); border: 2px solid var(--line); border-radius: 12px; padding: 6px 6px 8px; font-weight: 700; font-size: 13px; display: flex; flex-direction: column; gap: 6px; align-items: stretch; min-width: 0; overflow-wrap: anywhere; line-height: 1.2; }
+.bgs .thumb { display: block; aspect-ratio: 16 / 9; border-radius: 8px; background: var(--bg) center / cover no-repeat; }
+.bgs .thumb.plain { background: var(--bg-fx), var(--bg); border: 1px solid var(--line); }
+.bgs button[aria-pressed=true] { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold); }

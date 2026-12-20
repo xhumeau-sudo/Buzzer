@@ -23,9 +23,10 @@
     return fetch('/api/meta').then((r) => r.json()).then((m) => {
       meta = m;
       Buzzer.applyTheme(m.theme);
+      Buzzer.applyBackground(m.background, m.theme);
       publicTeams = m.teams;
       if (!form.avatar) form.avatar = m.avatars[Math.floor(Math.random() * m.avatars.length)];
-      if (!joined) renderJoin(m.phase !== 'lobby' ? 'Une partie est en cours : tu peux la rejoindre en route !' : undefined);
+      if (!joined) renderJoin(m.phase !== 'lobby' ? 'Une partie est en cours : tu peux la rejoindre en route !' : undefined);
     }).catch(() => {});
   }
 
@@ -177,7 +178,7 @@
     const lv = LEVELS[state.me.level];
     app.innerHTML = `<div class="center">
       <div class="big emoji">${esc(state.me.avatar)}</div>
-      <h1>Tu es dans la partie, ${esc(state.me.name)} !</h1>
+      <h1>Tu es dans la partie, ${esc(state.me.name)} !</h1>
       <div><span class="tag"><span class="emoji">${lv.icon}</span> Niveau ${lv.label.toLowerCase()}</span> ${teamTag()}</div>
       <p class="sub">Regarde la télé : la partie va bientôt commencer.</p>
       <button class="btn ghost small" id="edit" type="button" style="max-width:260px">Modifier mon profil</button>
@@ -192,7 +193,7 @@
       zoom: 'Regarde la télé et choisis la bonne réponse.',
       images: 'Regarde la télé et choisis la bonne réponse.',
       blindtest: 'Écoute la télé et trouve le morceau.',
-      buzzer: 'Buzze en premier, puis réponds à voix haute !',
+      buzzer: 'Buzze en premier, puis réponds à voix haute !',
     }[r.type];
     app.innerHTML = `<div class="center">
       <div class="big emoji">${esc(r.icon)}</div>
@@ -262,11 +263,11 @@
   function viewBuzz() {
     const q = state.question;
     const b = q.buzz;
-    let label = 'BUZZ !';
+    let label = 'BUZZ !';
     let sub = '';
     let disabled = false;
     let status = '';
-    if (b.mine) { label = 'À TOI !'; sub = 'Réponds à voix haute'; disabled = true; status = '🎤 L’animateur valide ta réponse…'; }
+    if (b.mine) { label = 'À TOI !'; sub = 'Réponds à voix haute'; disabled = true; status = '🎤 L’animateur valide ta réponse…'; }
     else if (b.current) { label = '…'; sub = `${b.current.name} répond`; disabled = true; status = `${b.current.avatar} ${b.current.name} a buzzé en premier`; }
     else if (b.excludedMe) { label = '✖'; sub = 'Raté pour cette question'; disabled = true; status = 'Tu pourras rebuzzer à la prochaine question.'; }
     app.innerHTML = `${head()}
@@ -290,15 +291,15 @@
     const q = state.question;
     let verdict;
     if (q.buzz) {
-      if (q.points) verdict = `<div class="verdict ok"><span class="emoji">🎉</span><b>Bravo ! +${fmt(q.points)}</b></div>`;
+      if (q.points) verdict = `<div class="verdict ok"><span class="emoji">🎉</span><b>Bravo ! +${fmt(q.points)}</b></div>`;
       else verdict = `<div class="verdict none"><span class="emoji">🔔</span><b>${esc(q.answerLabel || '')}</b><small>C’était la bonne réponse</small></div>`;
       app.innerHTML = `${head()}<div class="center">${verdict}<p class="sub">Regarde la télé…</p></div>`;
       $('#time').classList.add('hidden');
       return;
     }
-    if (q.myAnswer === null) verdict = '<div class="verdict none"><span class="emoji">⏰</span><b>Trop tard !</b><small>Tu n’as pas répondu à temps</small></div>';
-    else if (q.myAnswer === q.correct) verdict = `<div class="verdict ok"><span class="emoji">🎉</span><b>Bravo ! +${fmt(q.points)}</b></div>`;
-    else verdict = `<div class="verdict ko"><span class="emoji">😬</span><b>Raté !</b><small>La bonne réponse : ${esc(q.choices[q.correct])}</small></div>`;
+    if (q.myAnswer === null) verdict = '<div class="verdict none"><span class="emoji">⏰</span><b>Trop tard !</b><small>Tu n’as pas répondu à temps</small></div>';
+    else if (q.myAnswer === q.correct) verdict = `<div class="verdict ok"><span class="emoji">🎉</span><b>Bravo ! +${fmt(q.points)}</b></div>`;
+    else verdict = `<div class="verdict ko"><span class="emoji">😬</span><b>Raté !</b><small>La bonne réponse : ${esc(q.choices[q.correct])}</small></div>`;
     app.innerHTML = `${head()}${verdict}
       ${choicesHtml(q, 'locked revealed')}
       ${q.info ? `<p class="info">${Buzzer.infoHtml(q.info, q.infoType)}</p>` : ''}`;
@@ -326,9 +327,9 @@
     const r = state.me.rank;
     app.innerHTML = `<div class="center">
       <div class="big emoji">${r === 1 ? '🏆' : r === 2 ? '🥈' : r === 3 ? '🥉' : '👏'}</div>
-      <h1>${r === 1 ? 'Tu as gagné !' : `Tu termines ${rankText()} sur ${state.me.of}`}</h1>
+      <h1>${r === 1 ? 'Tu as gagné !' : `Tu termines ${rankText()} sur ${state.me.of}`}</h1>
       <span class="tag">${fmt(state.me.score)} points</span>
-      <p class="sub">Merci d’avoir joué ! Reste sur cette page pour la prochaine partie.</p>
+      <p class="sub">Merci d’avoir joué ! Reste sur cette page pour la prochaine partie.</p>
     </div>`;
   }
 
@@ -350,7 +351,7 @@
         const wait = q.buzz.unlockAt - Buzzer.now();
         const locked = wait > 0 || state.paused;
         btn.disabled = locked;
-        $('#buzzLabel').textContent = wait > 0 ? Math.ceil(wait / 1000) : 'BUZZ !';
+        $('#buzzLabel').textContent = wait > 0 ? Math.ceil(wait / 1000) : 'BUZZ !';
         $('#buzzSub').textContent = wait > 0 ? 'Les plus jeunes d’abord…' : state.paused ? 'Pause' : '';
       }
       rafId = requestAnimationFrame(step);

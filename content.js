@@ -124,6 +124,14 @@ function loadImages(dataDir) {
   })).filter((x) => x.answer);
 }
 
+function loadBackgrounds(dataDir) {
+  const dir = path.join(dataDir, 'fonds');
+  return walk(dir, IMAGE_EXT).sort().map((rel) => ({
+    name: labelFromFile(rel),
+    src: '/media/fonds/' + rel.split(path.sep).map(encodeURIComponent).join('/'),
+  }));
+}
+
 function loadLocalTracks(dataDir) {
   const dir = path.join(dataDir, 'blindtest');
   return walk(dir, AUDIO_EXT).map((rel) => {
@@ -144,4 +152,4 @@ function loadPlaylist() {
   return data.tracks.map(([artist, title, level, theme]) => ({ artist, title, level: levelOf(level), theme: theme || '' }));
 }
 
-module.exports = { loadQuestions, loadZoom, loadImages, loadLocalTracks, loadPlaylist, labelFromFile, normalizeQuestion };
+module.exports = { loadBackgrounds, loadQuestions, loadZoom, loadImages, loadLocalTracks, loadPlaylist, labelFromFile, normalizeQuestion };

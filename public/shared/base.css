@@ -136,3 +136,7 @@ html[data-theme=girly] {
   --bg-fx: radial-gradient(#ffffff12 1.5px, transparent 2px) 0 0 / 36px 36px, radial-gradient(1000px 600px at 100% 0%, #ff7ac84d, transparent 60%), radial-gradient(900px 600px at 0% 100%, #c9a0ff40, transparent 60%);
   --font-title: ui-rounded, "Arial Rounded MT Bold", "Trebuchet MS", var(--font);
 }
+
+/* Fond en image : décor de l'ambiance ou image perso, assombri pour garder les textes lisibles */
+html[data-bg=scene] body { background: linear-gradient(color-mix(in srgb, var(--bg) 18%, transparent), color-mix(in srgb, var(--bg) 42%, transparent)), var(--bg-photo) center / cover no-repeat fixed, var(--bg); }
+html[data-bg=photo] body { background: linear-gradient(color-mix(in srgb, var(--bg) 55%, transparent), color-mix(in srgb, var(--bg) 78%, transparent)), var(--bg-photo) center / cover no-repeat fixed, var(--bg); }

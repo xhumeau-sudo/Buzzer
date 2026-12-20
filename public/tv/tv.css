@@ -262,3 +262,8 @@ html[data-theme=noel] body::before {
 }
 @keyframes snow { to { background-position: 0 280px, 60px 230px; } }
 #stage { z-index: 1; }
+
+/* Sur un fond en image, les textes posés directement sur le fond gagnent une ombre */
+html[data-bg] .lobby-sub, html[data-bg] .waiting, html[data-bg] .answered .lbl, html[data-bg] .results .lbl, html[data-bg] .round-num, html[data-bg] .round-count, html[data-bg] .media-hint, html[data-bg] .empty-hint { color: var(--text); text-shadow: 0 2px 8px #000a; }
+html[data-bg] .round-title, html[data-bg] .media-prompt, html[data-bg] .board h2, html[data-bg] .final-teams { text-shadow: 0 3px 14px #000a; }
+html[data-bg] .topbar { color: var(--text); }

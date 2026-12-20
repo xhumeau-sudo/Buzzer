@@ -126,3 +126,6 @@ input[type=text]:focus { outline: none; border-color: var(--gold); }
 .choice, .btn { box-shadow: 0 4px 0 #0004; }
 .btn.ghost { box-shadow: none; }
 .q-text { text-wrap: pretty; }
+
+html[data-bg] .sub, html[data-bg] .q-head, html[data-bg] .status { color: var(--text); text-shadow: 0 1px 6px #000a; }
+html[data-bg] .q-text, html[data-bg] h1:not(.brand), html[data-bg] h2 { text-shadow: 0 2px 8px #000a; }

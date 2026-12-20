@@ -1,0 +1,3 @@
+Dépose ici tes images de fond (jpg, png, webp), de préférence en paysage (1920×1080 ou plus).
+Le nom du fichier sert de libellé : « Notre sapin.jpg ».
+Puis : page animateur > Réglages > Ambiance > Fond d'écran.
