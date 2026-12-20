@@ -108,3 +108,12 @@ textarea { min-height: 0; resize: vertical; line-height: 1.35; font: inherit; }
 .powers-row.two { grid-template-columns: 1fr 1fr !important; }
 .check.master { border: 2px solid var(--gold, #f5c24c); border-radius: 12px; padding: 10px; }
 .stack.dimmed { opacity: .45; }
+.diff-row { display: grid; gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.diff-who { font-weight: 800; }
+.diff-boxes { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.diff-boxes .chk { display: inline-flex; align-items: center; gap: 5px; font-size: 14px; }
+.diff-boxes .chk.off { opacity: .45; }
+.diff-boxes .chk small { color: var(--muted); }
+.diff-boxes { display: grid; grid-template-columns: 1fr 1fr; }
+.diff-boxes .chk { white-space: nowrap; font-size: 15px; gap: 8px; min-height: 36px; }
+.diff-boxes .chk input { width: 22px; height: 22px; min-height: 0; flex: none; margin: 0; padding: 0; }

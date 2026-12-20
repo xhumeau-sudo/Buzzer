@@ -132,9 +132,11 @@
     const o = fxQueue.shift();
     if (!o) { fxBusy = false; return; }
     fxBusy = true;
-    const ms = o.ms || 2600;
+    // Pendant une question, on ne masque pas l'écran : simple bandeau en haut (sauf buzz, où le chrono est figé).
+    const mini = state && state.phase === 'question' && o.style !== 'buzz';
+    const ms = mini ? Math.min(o.ms || 2600, 2200) : o.ms || 2600;
     const el = document.createElement('div');
-    el.className = `fx fx-${o.style || 'gold'} ${o.cls || ''}`;
+    el.className = `fx fx-${o.style || 'gold'} ${o.cls || ''} ${mini ? 'mini' : ''}`;
     el.style.setProperty('--fxms', ms + 'ms');
     const bits = (o.bits || '✨').split(' ');
     let parts = '';
@@ -147,7 +149,7 @@
       <div class="fx-card"><div class="fx-emoji emoji">${esc(o.emoji || '⭐')}${o.avatar ? `<span class="fx-av emoji">${esc(o.avatar)}</span>` : ''}</div>
       <div class="fx-title">${esc(o.title || '')}</div>${o.sub ? `<div class="fx-sub">${esc(o.sub)}</div>` : ''}</div>`;
     document.body.appendChild(el);
-    if (o.shake) { document.body.classList.remove('shaking'); void document.body.offsetWidth; document.body.classList.add('shaking'); }
+    if (o.shake && !mini) { document.body.classList.remove('shaking'); void document.body.offsetWidth; document.body.classList.add('shaking'); }
     if (o.sound) try { o.sound(); } catch { /* son facultatif */ }
     setTimeout(() => { el.remove(); document.body.classList.remove('shaking'); nextSplash(); }, ms);
   }

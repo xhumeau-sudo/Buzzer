@@ -66,8 +66,8 @@ function parseInfo(raw) {
 
 // Difficulté : 1 = facile, 2 = moyen, 3 = difficile (facile par défaut).
 function parseDifficulty(v) {
-  const n = { facile: 1, moyen: 2, difficile: 3 }[String(v || '').toLowerCase()] || parseInt(v, 10);
-  return n >= 1 && n <= 3 ? n : 1;
+  const n = { facile: 1, moyen: 2, difficile: 3, expert: 4 }[String(v || '').toLowerCase()] || parseInt(v, 10);
+  return n >= 1 && n <= 4 ? n : 1;
 }
 
 function normalizeQuestion(raw, i, source) {
@@ -180,7 +180,7 @@ function loadBluff(dataDir) {
       const q = String((x && x.q) || '').trim().slice(0, 200);
       const answer = String((x && x.answer) || '').trim().slice(0, 60);
       if (!q || !answer) return;
-      out.push({ id: `bluff-${src}-${i}`, q, answer, theme: String(x.theme || '').slice(0, 40), info: String(x.info || '').slice(0, 300), infoType: 'saviez-vous' });
+      out.push({ id: `bluff-${src}-${i}`, q, answer, theme: String(x.theme || '').slice(0, 40), info: String(x.info || '').slice(0, 300), infoType: 'saviez-vous', fakes: Array.isArray(x.fakes) ? x.fakes.map((f) => String(f).trim().slice(0, 60)).filter(Boolean).slice(0, 6) : [] });
     });
   };
   add(readJson(path.join(__dirname, 'content', 'bluff.json'), {}), 'base');

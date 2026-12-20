@@ -14,7 +14,9 @@
   let playing = Buzzer.storage.get('hostPlays') === '1'; // l'animateur joue aussi : on masque les réponses
 
   const PHASES = { lobby: 'Salle d’attente', rules: 'Vidéo des règles', intro: 'Annonce de la manche', bet: 'Pari final', collect: 'Réponses secrètes (famille)', challenge: 'Défi « Dessine ou mime »', question: 'Question en cours', reveal: 'Réponse affichée', scores: 'Classement', final: 'Podium final' };
-  const DIFFS = [['1', '★ Facile'], ['2', '★★ Moyen'], ['3', '★★★ Difficile'], ['mix', 'Mélangé'], ['prog', 'Progressif']];
+  const DIFFS = [[1, '★ Facile'], [2, '★★ Moyen'], [3, '★★★ Difficile'], [4, '🎓 Expert']];
+  // Réglage d'un niveau sous forme de liste de difficultés cochées (« mix » = les trois classiques).
+  const diffList = (v) => (Array.isArray(v) ? v.map(Number) : v === 'mix' || v === 'prog' ? [1, 2, 3] : [Number(v) || 1]);
   const SOURCES = { blindtest: 'Musique', zoom: 'Zoom mystère', images: 'Photos' };
 
   // ---------- Connexion ----------
@@ -389,8 +391,10 @@
         <div class="grid2"><button type="button" class="btn ghost sm" id="themesAll">Tout garder</button><button type="button" class="btn ghost sm" id="themesNone">Tout écarter</button></div>
 
         <h2 style="margin-top:8px">Difficulté des questions</h2>
-        <div class="stack">${LEVEL_ORDER.map((lv) => `<label class="field inline"><span>${LEVELS[lv].icon} ${LEVELS[lv].plural}</span><select data-diff="${lv}">${DIFFS.map(([v, l]) => `<option value="${v}" ${String(d.difficulty[lv]) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`).join('')}</div>
-        <p class="hint">Moyen rapporte ×1,5 et difficile ×2. En stock (facile / moyen / difficile) : ${LEVEL_ORDER.map((lv) => `${LEVELS[lv].icon} ${s.counts.difficulty[lv].join(' / ')}`).join(' · ')}. Si une difficulté est épuisée, le jeu prend la plus proche.</p>
+        <div class="stack">${LEVEL_ORDER.map((lv) => `<div class="diff-row"><span class="diff-who">${LEVELS[lv].icon} ${LEVELS[lv].plural}</span>
+          <div class="diff-boxes">${DIFFS.map(([v, l]) => `<label class="chk ${d.difficulty[lv] === 'prog' ? 'off' : ''}"><input type="checkbox" data-diffbox="${lv}" value="${v}" ${diffList(d.difficulty[lv]).includes(v) ? 'checked' : ''} ${d.difficulty[lv] === 'prog' ? 'disabled' : ''}> ${l} <small>(${s.counts.difficulty[lv][v - 1] || 0})</small></label>`).join('')}
+          <label class="chk"><input type="checkbox" data-diffprog="${lv}" ${d.difficulty[lv] === 'prog' ? 'checked' : ''}> 📈 Progressif</label></div></div>`).join('')}</div>
+        <p class="hint">Coche une ou plusieurs difficultés par tranche d’âge (le nombre de questions en stock est entre parenthèses). Moyen rapporte ×1,5, difficile ×2 et expert ×2,5. « Progressif » : de plus en plus dur au fil de la partie. Si une difficulté est épuisée, le jeu prend la plus proche.</p>
         <label class="field">Temps pour répondre<select id="answerTime">${[5, 8, 10, 15, 20, 25, 30, 45, 60].map((n) => `<option value="${n}" ${n === d.answerTime ? 'selected' : ''}>${n} secondes</option>`).join('')}</select></label>
         <p class="hint">Le blind test a 5 s de plus, le buzzer 10 s de plus.</p>
 
@@ -502,7 +506,14 @@
       for (let i = 0; i < draft.teamCount; i++) if (!draft.teamNames[i]) draft.teamNames[i] = defaults[i];
       t.blur(); touch();
     } else if (t.dataset.team !== undefined) { draft.teamNames[Number(t.dataset.team)] = t.value; dirty = true; $('#saveCfg').disabled = false; $('#saveCfg').textContent = 'Enregistrer les réglages'; }
-    else if (t.dataset.diff) { draft.difficulty[t.dataset.diff] = t.value; t.blur(); touch(); }
+    else if (t.dataset.diffbox) {
+      const lv = t.dataset.diffbox;
+      const list = $$(`[data-diffbox="${lv}"]`).filter((x) => x.checked).map((x) => Number(x.value));
+      if (!list.length) { t.checked = true; Buzzer.toast('Garde au moins une difficulté'); return; }
+      draft.difficulty[lv] = list; t.blur(); touch();
+    } else if (t.dataset.diffprog) {
+      draft.difficulty[t.dataset.diffprog] = t.checked ? 'prog' : [1, 2, 3]; t.blur(); touch(true);
+    }
     else if (t.id === 'answerTime') { draft.answerTime = Number(t.value); t.blur(); touch(); }
     else if (t.id === 'challengeTime') { draft.challengeTime = Number(t.value); t.blur(); touch(); }
     else if (t.id === 'famPrompts') { draft.familyPrompts = t.value.split('\n').map((x) => x.trim()).filter(Boolean); t.blur(); touch(); }

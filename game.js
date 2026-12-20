@@ -46,8 +46,9 @@ const BUZZER_SOURCES = { blindtest: 'Musique', zoom: 'Zoom mystère', images: 'P
 // Délai avant de pouvoir buzzer, par niveau (en secondes) : les plus jeunes partent avant.
 const BUZZ_DELAYS = { enfant: 0, ado: 2, adulte: 4 };
 // Difficulté par niveau : 1 facile, 2 moyen, 3 difficile, 'mix' mélangé, 'prog' de plus en plus dur.
-const DIFFICULTY_MODES = [1, 2, 3, 'mix', 'prog'];
-const DIFFICULTY_POINTS = { 1: 1, 2: 1.5, 3: 2 };
+const DIFFICULTIES = [1, 2, 3, 4]; // facile, moyen, difficile, expert
+const DIFFICULTY_MODES = [1, 2, 3, 4, 'mix', 'prog'];
+const DIFFICULTY_POINTS = { 1: 1, 2: 1.5, 3: 2, 4: 2.5 };
 const ANSWER_TIMES = [5, 8, 10, 15, 20, 25, 30, 45, 60];
 const THEMES = ['soiree', 'pro', 'funky', 'noel', 'amis', 'girly'];
 const EXTRA_TIME = { blindtest: 5, buzzer: 10 };
@@ -69,7 +70,7 @@ const BONUSES = {
 const JOKERS = ['double', 'fifty', 'steal'];
 // Cadeau surprise : on garde l'offre sûre, ou on ouvre la boîte mystère (jamais d'échange de score).
 const GIFT_OFFER = 500;
-const GIFT_DECIDE_MS = 20000;
+const GIFT_DECIDE_MS = 15000;
 const SHORT_TIME = 0.7; // chrono réduit de 30 %
 const SHORT_COUNT = 3; // pendant 3 questions
 const MYSTERY = [
@@ -162,7 +163,7 @@ class Game {
     this.rounds = this.defaultRounds();
     this.used = new Set();
     this.fx = []; // moments spéciaux à animer sur la télé (jokers, pouvoirs de l'animateur…)
-    this.fxSeq = 0;
+    this.fxSeq = this.now(); // croissant même après un redémarrage du serveur (la télé reste ouverte)
     this.resetRun();
   }
 
@@ -236,6 +237,12 @@ class Game {
     }
     if (difficulty && typeof difficulty === 'object') {
       for (const lv of LEVELS) {
+        // Une difficulté, un mode (« mix », « prog ») ou plusieurs difficultés cochées.
+        if (Array.isArray(difficulty[lv])) {
+          const list = DIFFICULTIES.filter((d) => difficulty[lv].map(Number).includes(d));
+          if (list.length) this.difficulty[lv] = list.length === 1 ? list[0] : list;
+          continue;
+        }
         const v = DIFFICULTY_MODES.find((m) => String(m) === String(difficulty[lv]));
         if (v) this.difficulty[lv] = v;
       }
@@ -377,10 +384,17 @@ class Game {
     if (!p) throw new Error('Joueur introuvable.');
     if (this.phase === 'lobby' || this.phase === 'final') throw new Error('Pas de partie en cours.');
     if (p.gift) throw new Error(`${p.name} a déjà un cadeau à ouvrir.`);
+    if (this.phase === 'question') throw new Error('Offre le cadeau entre deux questions (il masquerait la question du joueur).');
     const gift = { id: uid(6), offer: GIFT_OFFER, until: this.now() + GIFT_DECIDE_MS };
     p.gift = gift;
-    // Sans réponse, on garde l'offre sûre.
-    this.timers.setTimeout(() => { if (p.gift === gift) this.giftChoose(playerId, 'keep'); }, GIFT_DECIDE_MS);
+    // Sans réponse, on garde l'offre sûre (le joueur peut avoir quitté la partie entre-temps).
+    this.timers.setTimeout(() => { if (p.gift === gift && this.players.get(playerId) === p) this.giftChoose(playerId, 'keep'); }, GIFT_DECIDE_MS);
+    // En enchaînement automatique, on laisse au joueur le temps de choisir avant la question suivante.
+    if (['reveal', 'scores', 'intro'].includes(this.phase) && this.phaseEndsAt && !this.paused && this.phaseEndsAt < gift.until + 500) {
+      this.clearTimer();
+      this.phaseEndsAt = gift.until + 500;
+      this.timer = this.timers.setTimeout(() => this.next(), this.phaseEndsAt - this.now());
+    }
     this.pushFx('gift', { playerId, offer: GIFT_OFFER });
     this.changed('gift');
   }
@@ -476,7 +490,8 @@ class Game {
     }
     const opts = [...groups.values()].map((g) => ({ text: g.text, authors: g.authors, truth: false }));
     // Avec peu d'inventions, on ajoute des leurres du jeu pour que le vote reste intéressant.
-    const decoys = shuffle((this.content.bluff || []).filter((b) => b.answer !== q.truth).map((b) => b.answer), this.rnd);
+    // D'abord les fausses réponses prévues pour cette question (crédibles), sinon des réponses d'autres questions.
+    const decoys = [...shuffle((this.content.bluff || []).filter((b) => b.answer !== q.truth).map((b) => b.answer), this.rnd), ...shuffle((q.gameFakes || []).filter((f) => Game.norm(f) !== Game.norm(q.truth)), this.rnd)];
     while (opts.length < 3 && decoys.length) {
       const d = decoys.pop();
       if (!opts.some((o) => Game.norm(o.text) === Game.norm(d))) opts.push({ text: d, authors: [], truth: false });
@@ -1138,6 +1153,8 @@ class Game {
   }
 
   nextQuestion() {
+    // Un cadeau pas encore ouvert ne doit pas masquer la question : on garde l'offre sûre.
+    for (const p of this.players.values()) if (p.gift) this.giftChoose(p.id, 'keep');
     const round = this.rounds[this.roundIndex];
     // Pari final : juste avant la toute dernière question, chacun mise une part de ses points.
     if (this.bonuses.bet && this.phase !== 'bet' && this.nextIsLastQuestion() && this.activePlayers().some((p) => p.score > 0)) {
@@ -1208,12 +1225,12 @@ class Game {
       this.bluffScore(q);
     }
     this.settle(q);
-    this.maybeGift(q);
     // Les joueurs qui n'ont pas répondu ne gagnent rien.
     this.history.push({ round: this.roundIndex, index: this.questionIndex, type: q.type });
     // Un peu plus de temps quand il y a une anecdote à lire.
     const hasInfo = Object.values(q.variants).some((v) => v.info);
     this.setPhase('reveal', REVEAL_MS + (hasInfo ? 4000 : 0));
+    this.maybeGift(q);
   }
 
   levelsInPlay() {
@@ -1234,14 +1251,23 @@ class Game {
   // Ordre de préférence des difficultés pour un niveau : la difficulté voulue d'abord, puis les plus proches.
   difficultyOrder(level, round) {
     const mode = this.difficulty[level];
-    if (mode === 'mix') return shuffle([1, 2, 3], this.rnd);
+    if (mode === 'mix') return [...shuffle([1, 2, 3], this.rnd), 4];
+    // Plusieurs difficultés cochées : on tire parmi elles, puis les plus proches si le stock est épuisé.
+    if (Array.isArray(mode)) {
+      const first = shuffle(mode.slice(), this.rnd);
+      const gap = (d) => Math.min(...mode.map((m) => Math.abs(m - d)));
+      // L'expert ne sert de repli qu'en dernier : il ne s'invite pas si l'animateur ne l'a pas coché.
+      const rest = DIFFICULTIES.filter((d) => !mode.includes(d)).sort((a, b) => (a === 4) - (b === 4) || gap(a) - gap(b));
+      return [...first, ...rest];
+    }
     let target = mode;
     if (mode === 'prog') {
       const done = this.rounds.slice(0, this.roundIndex).reduce((n, r) => n + r.count, 0) + this.questionIndex;
       const total = this.rounds.reduce((n, r) => n + r.count, 0) || 1;
       target = Math.min(3, 1 + Math.floor((done / total) * 3));
     }
-    return [1, 2, 3].sort((a, b) => Math.abs(a - target) - Math.abs(b - target) || b - a);
+    if (target === 4) return [4, 3, 2, 1];
+    return [...[1, 2, 3].sort((a, b) => Math.abs(a - target) - Math.abs(b - target) || b - a), 4];
   }
 
   pick(list, filter) {
@@ -1267,7 +1293,7 @@ class Game {
       if (!item) return null;
       const variants = {};
       for (const level of levels) variants[level] = { qid: item.id, theme: item.theme || '', text: item.q, choices: [], correct: null, info: item.info || '', infoType: item.infoType || 'saviez-vous' };
-      return { ...base, step: 'write', truth: item.answer, fakes: {}, options: [], votes: {}, answerLabel: item.answer, variants };
+      return { ...base, step: 'write', truth: item.answer, gameFakes: item.fakes || [], fakes: {}, options: [], votes: {}, answerLabel: item.answer, variants };
     }
 
     if (round.type === 'bombe') {
@@ -1860,7 +1886,7 @@ class Game {
         zoom: this.content.zoom.length,
         images: this.content.images.length,
         blindtest: this.content.blindtest.length,
-        difficulty: Object.fromEntries(LEVELS.map((lv) => [lv, [1, 2, 3].map((d) => this.content.questions.filter((x) => x.level === lv && x.difficulty === d).length)])),
+        difficulty: Object.fromEntries(LEVELS.map((lv) => [lv, DIFFICULTIES.map((d) => this.content.questions.filter((x) => x.level === lv && x.difficulty === d).length)])),
         mediaThemes: {
           images: [...new Set(this.content.images.map((x) => x.theme).filter(Boolean))],
           blindtest: [...new Set(this.content.blindtest.map((x) => x.theme).filter(Boolean))],

@@ -237,6 +237,10 @@ function scheduleBroadcast() {
 }
 game.onChange(scheduleBroadcast);
 
+// Une soirée ne doit pas s'arrêter pour une erreur imprévue : on la note et le jeu continue.
+process.on('uncaughtException', (e) => { console.error('[buzzer] erreur imprévue :', e && e.stack ? e.stack : e); });
+process.on('unhandledRejection', (e) => { console.error('[buzzer] promesse rejetée :', e && e.stack ? e.stack : e); });
+
 function reply(cb, fn) {
   try {
     const r = fn();
