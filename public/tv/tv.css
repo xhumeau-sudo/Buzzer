@@ -296,3 +296,14 @@ html[data-bg] .topbar { color: var(--text); }
 .bet-grid .chip b { margin-left: .6rem; color: var(--muted); font-size: 1.6rem; }
 .bet-grid .chip.betting { border-color: var(--gold); }
 .bet-grid .chip.betting b { color: var(--gold); }
+
+/* ---------- Message de l'animateur et défi ---------- */
+.tvmsg { position: fixed; inset: 0; display: grid; place-items: center; z-index: 50; background: #000a; animation: fadein .4s ease both; pointer-events: none; }
+.tvmsg-in { display: flex; align-items: center; gap: 2rem; max-width: 86vw; background: var(--card); border: 4px solid var(--gold); border-radius: 3rem; padding: 3rem 4rem; box-shadow: 0 2rem 6rem #000c; animation: pop .6s cubic-bezier(.2, 1.6, .4, 1); }
+.tvmsg-in .emoji { font-size: 7rem; }
+.tvmsg-in b { font-size: 6rem; line-height: 1.1; overflow-wrap: anywhere; }
+@keyframes fadein { from { opacity: 0; } }
+.board-box { background: #0d1326; display: grid; place-items: center; }
+#board { display: block; }
+.mime { font-size: 16rem; display: flex; align-items: center; gap: 2rem; animation: pop .7s cubic-bezier(.2, 1.6, .4, 1); }
+.mime span { font-size: 12rem; animation: flicker 1s ease-in-out infinite alternate; }

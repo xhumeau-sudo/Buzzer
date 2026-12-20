@@ -38,7 +38,7 @@ function saveSettings() {
 saveSettings();
 
 // ---------- Contenu ----------
-const library = { questions: [], zoom: [], images: [], blindtest: [] };
+const library = { questions: [], zoom: [], images: [], blindtest: [], defis: [] };
 const deezer = new Deezer({ dataDir: DATA_DIR });
 let deezerTracks = [];
 
@@ -51,6 +51,7 @@ const flagged = new Set(readList(FLAGGED_FILE));
 function reloadContent() {
   library.questions = content.loadQuestions(DATA_DIR);
   library.zoom = content.loadZoom();
+  library.defis = content.loadDefis(DATA_DIR);
   library.images = content.loadImages(DATA_DIR);
   library.blindtest = [...content.loadLocalTracks(DATA_DIR), ...deezerTracks];
   for (const k of Object.keys(library)) library[k] = library[k].filter((x) => !flagged.has(x.id));
@@ -197,6 +198,7 @@ function broadcast() {
     }
   }
 }
+const drawing = { id: null, ops: [] };
 let pending = null;
 function scheduleBroadcast() {
   if (pending) return;
@@ -243,6 +245,17 @@ const ADMIN_ACTIONS = {
   endGame: () => game.endGame(),
   lobby: () => game.backToLobby(),
   player: (d) => { game.updatePlayer(d.id, d); },
+  // Pouvoirs de l'animateur
+  scoreAll: (d) => game.scoreAll(d.delta),
+  gold: () => ({ gold: game.declareGold() }),
+  giveJoker: (d) => game.giveJoker(d.id, d.kind),
+  freeze: (d) => ({ freeze: game.freeze(d.id) }),
+  cancelQuestion: () => game.cancelQuestion(),
+  surprise: () => game.surpriseBuzzer(3),
+  message: (d) => game.setTvMessage(d.text),
+  challenge: (d) => game.hostChallenge(d.id),
+  challengeJudge: (d) => game.judgeChallenge(!!d.ok),
+  challengeStop: () => game.stopChallenge(),
   kick: (d) => game.kick(d.id),
   reload: () => { reloadContent(); resolveDeezer(); scheduleBroadcast(); },
   wifi: (d) => {
@@ -267,6 +280,7 @@ io.on('connection', (socket) => {
     const tv = game.tvView();
     tv.wifi = wifiPublic();
     socket.emit('state', tv);
+    socket.on('drawSync', (_, cb) => { if (typeof cb === 'function') cb(game.challenge && drawing.id === game.challenge.id ? { id: drawing.id, ops: drawing.ops } : { id: null, ops: [] }); });
     // Commandes clavier de la télé (télécommande du PC) : code animateur requis.
     socket.on('host', ({ pin, action } = {}, cb) => {
       const err = checkPin(socket, pin);
@@ -328,6 +342,25 @@ io.on('connection', (socket) => {
     if (!socket.data.playerId) throw new Error('Rejoins d’abord la partie.');
     game.placeBet(socket.data.playerId, share);
   }));
+  socket.on('challengeAccept', (_, cb) => reply(cb, () => game.acceptChallenge(socket.data.playerId)));
+  socket.on('challengeMode', ({ mode } = {}, cb) => reply(cb, () => game.chooseChallengeMode(socket.data.playerId, mode)));
+  socket.on('challengeBuzz', (_, cb) => { const r = game.challengeBuzz(socket.data.playerId); if (typeof cb === 'function') cb(r); });
+  // Dessin en direct : le téléphone du dessinateur envoie ses traits, la télé les affiche.
+  socket.on('draw', (d = {}) => {
+    const c = game.challenge;
+    if (!c || c.step !== 'play' || c.mode !== 'draw' || c.playerId !== socket.data.playerId) return;
+    if (drawing.id !== c.id) { drawing.id = c.id; drawing.ops = []; }
+    let op;
+    if (d.clear) op = { clear: true };
+    else if (Array.isArray(d.pts) && d.pts.length <= 200) {
+      const pts = d.pts.filter((p) => Array.isArray(p) && p.length === 2 && p.every((n) => Number.isFinite(n) && n >= -0.1 && n <= 1.1)).map(([x, y]) => [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000]);
+      if (!pts.length) return;
+      op = { pts, c: /^#[0-9a-f]{6}$/i.test(d.c) ? d.c : '#ffffff', w: Math.max(1, Math.min(40, Number(d.w) || 6)), n: !!d.n };
+    } else return;
+    if (op.clear) drawing.ops = [];
+    else if (drawing.ops.length < 20000) drawing.ops.push(op);
+    io.to('tv').emit('draw', { id: c.id, op });
+  });
   socket.on('profile', (data = {}, cb) => reply(cb, () => {
     if (!socket.data.playerId) throw new Error('Rejoins d’abord la partie.');
     const patch = {};

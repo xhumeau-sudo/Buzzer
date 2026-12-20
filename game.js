@@ -40,6 +40,7 @@ const BONUSES = {
   steal: { label: 'Joker vol', icon: '🦹', hint: 'Réponse juste : vole 200 pts au joueur juste devant' },
   remontada: { label: 'Remontada', icon: '🚀', hint: 'À mi-partie, les 3 derniers reçoivent un joker' },
   bet: { label: 'Pari final', icon: '🎲', hint: 'Avant la dernière question, chacun mise jusqu’à la moitié de ses points' },
+  challenge: { label: 'Défi « Dessine ou mime »', icon: '🎨', hint: 'Un bonus gagné (série, question en or) peut être misé sur un défi : doublé si on devine, perdu sinon' },
 };
 const JOKERS = ['double', 'fifty', 'steal'];
 const DOUBLE_PENALTY = 300;
@@ -48,6 +49,13 @@ const MAX_MULT = 4;
 const STREAK_BONUS = { 3: 100, 5: 250 };
 const BET_MS = 15000;
 const BET_SHARES = [0, 0.1, 0.25, 0.5];
+// Défi « Dessine ou mime ».
+const CHALLENGE_TIMES = [30, 45, 60, 90];
+const CHALLENGE_CHOOSE_MS = 20000;
+const CHALLENGE_DONE_MS = 7000;
+const CHALLENGE_FINDER = 300;
+const CHALLENGE_HOST_STAKE = 300; // mise d'un défi lancé par l'animateur (rien à perdre)
+const GOLD_STAKE = 200;
 
 const TEAM_PRESETS = [
   { name: 'Rennes', color: '#e5484d' },
@@ -102,6 +110,7 @@ class Game {
     this.theme = 'soiree'; // ambiance visuelle
     this.background = 'scene'; // 'scene' (décor de l'ambiance), 'none' (uni) ou adresse d'une image
     this.answerTime = 20; // secondes pour répondre à un QCM
+    this.challengeTime = 60; // secondes pour faire deviner au défi « Dessine ou mime »
     this.themesOff = new Set(); // thèmes de culture générale écartés par l'animateur
     this.bonuses = Object.fromEntries(Object.keys(BONUSES).map((k) => [k, true]));
     this.rounds = this.defaultRounds();
@@ -141,7 +150,7 @@ class Game {
     return r;
   }
 
-  setConfig({ mode, teamCount, teamNames, rounds, autoAdvance, choiceCounts, buzzDelays, themesOff, difficulty, answerTime, bonuses } = {}) {
+  setConfig({ mode, teamCount, teamNames, rounds, autoAdvance, choiceCounts, buzzDelays, themesOff, difficulty, answerTime, bonuses, challengeTime } = {}) {
     if (this.phase !== 'lobby' && this.phase !== 'final') throw new Error('La configuration se change avant de lancer la partie.');
     if (mode === 'solo' || mode === 'equipes') this.mode = mode;
     if (Number.isInteger(teamCount) && teamCount >= 2 && teamCount <= 4) {
@@ -163,6 +172,7 @@ class Game {
       }
     }
     if (ANSWER_TIMES.includes(Number(answerTime))) this.answerTime = Number(answerTime);
+    if (CHALLENGE_TIMES.includes(Number(challengeTime))) this.challengeTime = Number(challengeTime);
     if (bonuses && typeof bonuses === 'object') for (const k of Object.keys(BONUSES)) if (typeof bonuses[k] === 'boolean') this.bonuses[k] = bonuses[k];
     if (Array.isArray(themesOff)) {
       const all = this.themes();
@@ -281,6 +291,250 @@ class Game {
     p.bet = 0;
   }
 
+  // ---------- Pouvoirs de l'animateur ----------
+  // Donner ou retirer des points à tout le monde d'un coup.
+  scoreAll(delta) {
+    const d = Math.round(Number(delta));
+    if (!Number.isFinite(d) || !d) throw new Error('Montant invalide.');
+    for (const p of this.players.values()) p.score = Math.max(0, p.score + d);
+    this.changed('players');
+  }
+
+  // « Celle-ci vaut double ! » : sur la question en cours (points recalculés) ou sur la prochaine.
+  declareGold() {
+    if (this.phase === 'lobby' || this.phase === 'final') throw new Error('Pas de partie en cours.');
+    const q = this.current;
+    if (q && this.phase === 'question' && !q.gold) {
+      q.gold = true;
+      for (const [id, a] of Object.entries(q.answers)) {
+        if (!a.base) continue;
+        const p = this.players.get(id);
+        const pts = Math.round(a.base * this.multiplier(q, id));
+        if (p) p.score += pts - a.points;
+        a.points = pts;
+      }
+      this.changed('gold');
+      return 'now';
+    }
+    this.forceGold = !this.forceGold;
+    this.changed('gold');
+    return this.forceGold ? 'next' : 'off';
+  }
+
+  giveJoker(playerId, kind) {
+    const p = this.players.get(playerId);
+    if (!p) throw new Error('Joueur introuvable.');
+    if (!JOKERS.includes(kind)) throw new Error('Joker inconnu.');
+    p.jokers[kind] = (p.jokers[kind] || 0) + 1;
+    this.changed('joker');
+  }
+
+  // Gèle un joueur pour la question en cours (s'il n'a pas répondu) ou la prochaine.
+  freeze(playerId) {
+    const p = this.players.get(playerId);
+    if (!p) throw new Error('Joueur introuvable.');
+    const q = this.current;
+    if (q && this.phase === 'question' && !q.answers[playerId]) {
+      if (q.frozen.has(playerId)) q.frozen.delete(playerId); else q.frozen.add(playerId);
+      this.changed('players');
+      this.checkAllAnswered();
+      return q.frozen.has(playerId) ? 'now' : 'off';
+    }
+    if (this.freezeNext.has(playerId)) this.freezeNext.delete(playerId); else this.freezeNext.add(playerId);
+    this.changed('players');
+    return this.freezeNext.has(playerId) ? 'next' : 'off';
+  }
+
+  // Question contestée : on remet les scores et les séries d'avant, et on rend les jokers joués dessus.
+  cancelQuestion() {
+    const q = this.current;
+    if (!q || !['question', 'reveal'].includes(this.phase)) throw new Error('Aucune question à annuler.');
+    if (q.cancelled) throw new Error('Question déjà annulée.');
+    q.cancelled = true;
+    for (const p of this.players.values()) {
+      if (q.scoresBefore[p.id] !== undefined) p.score = q.scoresBefore[p.id];
+      if (q.streaksBefore[p.id] !== undefined) p.streak = q.streaksBefore[p.id];
+      if (q.doubles.has(p.id)) p.jokers.double++;
+      if (q.fifty[p.id]) p.jokers.fifty++;
+      if (q.steals.has(p.id)) p.jokers.steal++;
+    }
+    q.answers = {};
+    q.extras = {};
+    q.events = [];
+    if (q.buzz) q.buzz.current = null;
+    if (!q.closed) { q.closed = true; this.history.push({ round: this.roundIndex, index: this.questionIndex, type: q.type }); }
+    this.paused = false;
+    this.setPhase('reveal', 4000);
+  }
+
+  // Manche Buzzer éclair glissée juste après la manche en cours.
+  surpriseBuzzer(count = 3) {
+    if (this.phase === 'lobby' || this.phase === 'final') throw new Error('Pas de partie en cours.');
+    const ok = Object.keys(BUZZER_SOURCES).filter((k) => this.content[k].length >= 1);
+    if (!ok.length) throw new Error('Pas de contenu pour un buzzer.');
+    if (this.rounds.length >= 16) throw new Error('Trop de manches.');
+    this.rounds.splice(this.roundIndex + 1, 0, { type: 'buzzer', count: Math.max(1, Math.min(10, count)), theme: '', source: ok.includes('blindtest') ? 'blindtest' : ok[0], surprise: true });
+    this.changed('config');
+  }
+
+  // Message affiché en grand sur la télé (« Pause dessert ! 🍰 »), jusqu'à ce que l'animateur le retire.
+  setTvMessage(text) {
+    const t = String(text || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 120);
+    this.tvMessage = t ? { text: t, at: this.now() } : null;
+    this.changed('message');
+  }
+
+  // ---------- Défi « Dessine ou mime » ----------
+  // Le joueur accepte de miser son bonus : le défi se lance à la fin de l'écran en cours.
+  acceptChallenge(playerId) {
+    const p = this.players.get(playerId);
+    if (!p || !p.challengeStake) throw new Error('Pas de défi à tenter.');
+    if (!['reveal', 'scores'].includes(this.phase) || this.challenge) throw new Error('Trop tard pour ce défi.');
+    if (this.pendingChallenge && this.pendingChallenge.playerId !== playerId) throw new Error('Un autre joueur tente déjà un défi.');
+    this.pendingChallenge = { playerId, stake: p.challengeStake, fromBonus: true };
+    this.changed('challenge');
+    // En mode manuel, rien ne presse ; en automatique, on enchaîne vite.
+    if (this.autoAdvance && !this.paused) {
+      this.clearTimer();
+      this.phaseEndsAt = this.now() + 2500;
+      this.timer = this.timers.setTimeout(() => this.next(), 2500);
+    }
+  }
+
+  // L'animateur lance un défi pour le joueur de son choix, entre deux questions.
+  hostChallenge(playerId) {
+    const p = this.players.get(playerId);
+    if (!p) throw new Error('Joueur introuvable.');
+    if (!['intro', 'reveal', 'scores'].includes(this.phase) || this.challenge) throw new Error('Lance le défi entre deux questions.');
+    this.launchChallenge({ playerId, stake: CHALLENGE_HOST_STAKE, fromBonus: false });
+  }
+
+  pickWord(level) {
+    const list = (this.content.defis || []).filter((w) => w.level === level);
+    const w = this.pick(list, () => true) || this.pick(this.content.defis || [], () => true);
+    return w || { id: 'x', word: 'Un bonhomme de neige', cat: 'Objet' };
+  }
+
+  launchChallenge({ playerId, stake, fromBonus }) {
+    const p = this.players.get(playerId);
+    this.pendingChallenge = null;
+    if (!p) return this.next();
+    p.challengeStake = 0;
+    const w = this.pickWord(p.level);
+    this.challengeReturn = this.phase;
+    this.challenge = { id: uid(6), playerId, stake, fromBonus, word: w.word, category: w.cat || '', mode: null, step: 'choose', buzz: { current: null, excluded: [] }, result: null };
+    this.setPhase('challenge', CHALLENGE_CHOOSE_MS);
+    return undefined;
+  }
+
+  chooseChallengeMode(playerId, mode) {
+    const c = this.challenge;
+    if (!c || this.phase !== 'challenge' || c.step !== 'choose' || c.playerId !== playerId) throw new Error('Pas de défi en attente.');
+    if (!['draw', 'mime'].includes(mode)) throw new Error('Choisis dessin ou mime.');
+    c.mode = mode;
+    c.step = 'play';
+    this.setPhase('challenge', this.challengeTime * 1000);
+    c.startedAt = this.now();
+    c.duration = this.challengeTime * 1000;
+  }
+
+  challengeBuzz(playerId) {
+    const c = this.challenge;
+    if (!c || this.phase !== 'challenge' || c.step !== 'play' || this.paused) return { ok: false, reason: 'closed' };
+    if (playerId === c.playerId) return { ok: false, reason: 'invalid' };
+    if (!this.players.get(playerId)) return { ok: false, reason: 'invalid' };
+    if (c.buzz.current) return { ok: false, reason: 'taken' };
+    if (c.buzz.excluded.includes(playerId)) return { ok: false, reason: 'excluded' };
+    c.buzz.current = playerId;
+    c.buzz.frozenRemaining = this.phaseEndsAt ? Math.max(0, this.phaseEndsAt - this.now()) : 0;
+    this.clearTimer();
+    this.phaseEndsAt = null;
+    this.changed('buzz');
+    return { ok: true };
+  }
+
+  judgeChallenge(ok) {
+    const c = this.challenge;
+    if (!c || c.step !== 'play' || !c.buzz.current) throw new Error('Personne n’a buzzé.');
+    const id = c.buzz.current;
+    c.buzz.current = null;
+    if (ok) return this.finishChallenge(true, id);
+    c.buzz.excluded.push(id);
+    const rem = c.buzz.frozenRemaining || 0;
+    this.paused = false;
+    this.phaseEndsAt = this.now() + rem;
+    this.timer = this.timers.setTimeout(() => this.next(), rem);
+    this.changed('buzz');
+    return undefined;
+  }
+
+  // Fin du défi : trouvé (le joueur double sa mise, celui qui a trouvé gagne aussi) ou raté.
+  finishChallenge(found, finderId = null) {
+    const c = this.challenge;
+    if (!c || c.step === 'done') return;
+    const drawer = this.players.get(c.playerId);
+    const finder = finderId && this.players.get(finderId);
+    let drawerPts = 0;
+    if (found) drawerPts = c.stake;
+    else if (c.fromBonus && drawer) drawerPts = -Math.min(drawer.score, c.stake);
+    if (drawer) drawer.score += drawerPts;
+    if (finder) finder.score += CHALLENGE_FINDER;
+    c.step = 'done';
+    c.buzz.current = null;
+    c.result = { found, drawerPts, finder: finder ? { id: finder.id, name: finder.name, avatar: finder.avatar, points: CHALLENGE_FINDER } : null };
+    this.paused = false;
+    this.setPhase('challenge', CHALLENGE_DONE_MS);
+  }
+
+  stopChallenge() {
+    const c = this.challenge;
+    if (!c) throw new Error('Aucun défi en cours.');
+    if (c.step !== 'done') {
+      c.step = 'done';
+      c.result = { found: false, drawerPts: 0, finder: null, stopped: true };
+      this.paused = false;
+      this.setPhase('challenge', 3000);
+      return;
+    }
+    this.challengeNext();
+  }
+
+  challengeNext() {
+    const c = this.challenge;
+    if (!c) return undefined;
+    if (c.step === 'choose') return this.chooseChallengeMode(c.playerId, 'draw');
+    if (c.step === 'play') return this.finishChallenge(false);
+    // Défi terminé : on reprend la partie là où elle en était.
+    this.challenge = null;
+    this.phase = this.challengeReturn || 'scores';
+    return this.next();
+  }
+
+  challengeView(viewer) {
+    const c = this.challenge;
+    if (!c) return null;
+    const p = this.players.get(c.playerId);
+    const cur = c.buzz.current && this.players.get(c.buzz.current);
+    const sees = viewer === 'admin' || viewer === c.playerId || c.step === 'done';
+    return {
+      id: c.id,
+      playerId: c.playerId,
+      name: p ? p.name : '?',
+      avatar: p ? p.avatar : '❓',
+      level: p ? p.level : 'adulte',
+      step: c.step,
+      mode: c.mode,
+      stake: c.stake,
+      fromBonus: c.fromBonus,
+      category: c.category,
+      word: sees ? c.word : null,
+      mine: viewer === c.playerId,
+      buzz: { current: cur ? { id: cur.id, name: cur.name, avatar: cur.avatar } : null, excluded: c.buzz.excluded.slice(), excludedMe: c.buzz.excluded.includes(viewer), mineBuzz: c.buzz.current === viewer },
+      result: c.result,
+      duration: c.duration || null,
+    };
+  }
+
   // ---------- Jokers ----------
   // Double mise : s'arme hors question, et s'applique à la prochaine question à choix.
   armDouble(playerId) {
@@ -376,17 +630,20 @@ class Game {
         add(p.id, '💰', 'Double mise perdue', -loss);
       }
       if (this.bonuses.streak) {
-        const took = q.type === 'buzzer' ? !!a : p.connected || !!a;
+        const took = q.frozen.has(p.id) ? false : q.type === 'buzzer' ? !!a : p.connected || !!a;
         if (correct) p.streak++;
         else if (took) p.streak = 0;
         const bonus = correct ? STREAK_BONUS[p.streak] || (p.streak > 5 && p.streak % 5 === 0 ? STREAK_BONUS[5] : 0) : 0;
         if (bonus) {
+          if (this.bonuses.challenge) p.challengeStake = Math.max(p.challengeStake || 0, bonus);
           p.score += bonus;
           add(p.id, '🔥', `Série de ${p.streak}`, bonus);
           events.push({ type: 'fire', id: p.id, name: p.name, avatar: p.avatar, streak: p.streak, points: bonus });
         }
       }
     }
+    // Une bonne réponse à une question en or ouvre aussi le droit à un défi.
+    if (q.gold && this.bonuses.challenge) for (const [id, a] of Object.entries(q.answers)) { const p = this.players.get(id); if (p && a.correct) p.challengeStake = Math.max(p.challengeStake || 0, GOLD_STAKE); }
     // Les vols se règlent dans l'ordre des réponses, sur le classement du moment.
     for (const id of q.steals) {
       const p = this.players.get(id);
@@ -438,6 +695,11 @@ class Game {
     this.announce = null;
     this.goldIdx = new Set();
     this.remontadaDone = false;
+    this.forceGold = false;
+    this.freezeNext = new Set();
+    this.tvMessage = null;
+    this.challenge = null;
+    this.pendingChallenge = null;
   }
 
   start() {
@@ -487,13 +749,17 @@ class Game {
       case 'question':
         if (this.current && this.current.buzz && this.current.buzz.current) return undefined; // on attend le verdict
         return this.closeQuestion();
+      case 'challenge': return this.challengeNext();
       case 'reveal': {
+        if (this.pendingChallenge) return this.launchChallenge(this.pendingChallenge);
         const round = this.rounds[this.roundIndex];
         const last = this.questionIndex + 1 >= round.count || !this.current || this.current.lastAvailable;
         if (last) return this.setPhase('scores', SCORES_MS);
         return this.nextQuestion();
       }
-      case 'scores': return this.nextRound();
+      case 'scores':
+        if (this.pendingChallenge) return this.launchChallenge(this.pendingChallenge);
+        return this.nextRound();
       default: return undefined;
     }
   }
@@ -520,6 +786,7 @@ class Game {
       return this.setPhase('bet', BET_MS);
     }
     const betting = this.phase === 'bet';
+    for (const p of this.players.values()) p.challengeStake = 0; // les défis non tentés expirent
     this.questionIndex++;
     const q = this.buildQuestion(round);
     if (!q) {
@@ -527,7 +794,11 @@ class Game {
       this.questionIndex--;
       return this.setPhase('scores', SCORES_MS);
     }
-    q.gold = this.goldIdx.has(this.questionIndex);
+    q.gold = this.goldIdx.has(this.questionIndex) || this.forceGold;
+    this.forceGold = false;
+    q.frozen = new Set(this.freezeNext);
+    this.freezeNext = new Set();
+    q.streaksBefore = Object.fromEntries([...this.players.values()].map((p) => [p.id, p.streak || 0]));
     q.finale = this.isFinaleRound();
     q.bet = betting;
     q.fifty = {};
@@ -695,6 +966,7 @@ class Game {
     if (!p || !q || this.phase !== 'question' || this.paused) return { ok: false, reason: 'closed' };
     if (q.type === 'buzzer') return { ok: false, reason: 'invalid' };
     if (q.answers[playerId]) return { ok: false, reason: 'already' };
+    if (q.frozen.has(playerId)) return { ok: false, reason: 'frozen' };
     const v = q.variants[p.level] || q.variants[Object.keys(q.variants)[0]];
     if (!Number.isInteger(choice) || choice < 0 || choice >= v.choices.length) return { ok: false, reason: 'invalid' };
     if (q.fifty[playerId] && q.fifty[playerId].includes(choice)) return { ok: false, reason: 'invalid' };
@@ -702,9 +974,9 @@ class Game {
     const remaining = Math.max(0, q.duration - elapsed);
     const correct = choice === v.correct;
     // Une question plus difficile rapporte plus.
-    const mult = (DIFFICULTY_POINTS[v.difficulty] || 1) * this.multiplier(q, playerId);
-    const points = correct ? Math.round((POINTS_BASE + POINTS_SPEED * (remaining / q.duration)) * mult) : 0;
-    q.answers[playerId] = { choice, correct, points, ms: elapsed, level: p.level };
+    const base = correct ? (POINTS_BASE + POINTS_SPEED * (remaining / q.duration)) * (DIFFICULTY_POINTS[v.difficulty] || 1) : 0;
+    const points = Math.round(base * this.multiplier(q, playerId));
+    q.answers[playerId] = { choice, correct, points, base, ms: elapsed, level: p.level };
     p.score += points;
     this.changed('answer');
     this.checkAllAnswered();
@@ -714,7 +986,7 @@ class Game {
   checkAllAnswered() {
     const q = this.current;
     if (this.phase !== 'question' || !q || this.paused) return;
-    const active = this.activePlayers();
+    const active = this.activePlayers().filter((p) => !q.frozen.has(p.id));
     if (q.type === 'buzzer') {
       if (!q.buzz.current && active.length && active.every((p) => q.buzz.excluded.includes(p.id))) {
         this.clearTimer();
@@ -775,6 +1047,7 @@ class Game {
     if (!p || !q || q.type !== 'buzzer' || this.phase !== 'question' || this.paused) return { ok: false, reason: 'closed' };
     if (q.buzz.current) return { ok: false, reason: 'taken' };
     if (q.buzz.excluded.includes(playerId)) return { ok: false, reason: 'excluded' };
+    if (q.frozen.has(playerId)) return { ok: false, reason: 'frozen' };
     if (this.now() < this.buzzUnlockAt(p.level)) return { ok: false, reason: 'early' };
     q.buzz.current = playerId;
     q.buzz.at = this.now();
@@ -794,8 +1067,9 @@ class Game {
     const remaining = q.buzz.frozenRemaining || 0;
     q.buzz.current = null;
     if (ok) {
-      const points = Math.round((POINTS_BASE + POINTS_SPEED * (remaining / q.duration)) * this.multiplier(q, id));
-      q.answers[id] = { choice: null, correct: true, points, ms: q.buzz.at - q.startedAt, level: p ? p.level : 'adulte' };
+      const base = POINTS_BASE + POINTS_SPEED * (remaining / q.duration);
+      const points = Math.round(base * this.multiplier(q, id));
+      q.answers[id] = { choice: null, correct: true, points, base, ms: q.buzz.at - q.startedAt, level: p ? p.level : 'adulte' };
       if (p) p.score += points;
       return this.closeQuestion();
     }
@@ -811,7 +1085,8 @@ class Game {
   }
 
   pause() {
-    if (this.paused || !['intro', 'bet', 'question', 'reveal', 'scores'].includes(this.phase)) return;
+    if (this.paused || !['intro', 'bet', 'question', 'reveal', 'scores', 'challenge'].includes(this.phase)) return;
+    if (this.phase === 'challenge' && this.challenge && this.challenge.buzz.current) { this.paused = true; this.changed('phase'); return; }
     this.paused = true;
     const q = this.current;
     if (this.phase === 'question' && q && q.buzz && q.buzz.current) return; // déjà figé : l'animateur tranche d'abord
@@ -830,7 +1105,7 @@ class Game {
       const elapsedBefore = this.current.duration - (rem || 0);
       this.current.startedAt = this.now() - elapsedBefore;
     }
-    if (rem !== null && (this.autoAdvance || ['question', 'intro', 'bet'].includes(this.phase))) {
+    if (rem !== null && (this.autoAdvance || ['question', 'intro', 'bet', 'challenge'].includes(this.phase))) {
       this.phaseEndsAt = this.now() + rem;
       this.timer = this.timers.setTimeout(() => this.next(), rem);
     } else {
@@ -843,7 +1118,7 @@ class Game {
     this.clearTimer();
     this.phase = phase;
     // La question et l'intro avancent toujours seules ; le reste suit le mode automatique.
-    const timed = ms && (phase === 'question' || phase === 'intro' || phase === 'bet' || this.autoAdvance);
+    const timed = ms && (['question', 'intro', 'bet', 'challenge'].includes(phase) || this.autoAdvance);
     this.phaseEndsAt = timed ? this.now() + ms : null;
     if (timed) this.timer = this.timers.setTimeout(() => this.next(), ms);
     this.changed('phase');
@@ -940,6 +1215,8 @@ class Game {
         bet: !!q.bet,
         jokers: { doubles: q.doubles.size, fifty: Object.keys(q.fifty).length, steals: q.steals.size },
         events: reveal ? q.events || [] : [],
+        cancelled: !!q.cancelled,
+        frozen: [...q.frozen],
       };
     }
     const betting = this.phase === 'bet' ? [...this.players.values()].filter((p) => p.connected).map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, bet: p.bet, share: p.betShare || 0 })) : null;
@@ -949,6 +1226,9 @@ class Game {
       announce: this.phase === 'intro' ? this.announce : null,
       finaleRound: this.isFinaleRound(),
       betting,
+      tvMessage: this.tvMessage,
+      challenge: this.challengeView(),
+      challengeTime: this.challengeTime,
       theme: this.theme,
       background: this.background,
       mode: this.mode,
@@ -1006,6 +1286,8 @@ class Game {
         stealing: q.steals.has(id),
         extras: reveal ? (q.extras && q.extras[id]) || [] : [],
         events: reveal ? q.events || [] : [],
+        cancelled: !!q.cancelled,
+        frozenMe: q.frozen.has(id),
       };
       if (q.buzz) {
         question.buzz = {
@@ -1028,6 +1310,8 @@ class Game {
       bonuses: { ...this.bonuses },
       announce: this.phase === 'intro' ? this.announce : null,
       finaleRound: this.isFinaleRound(),
+      challenge: this.challengeView(id),
+      challengeOffer: p.challengeStake && ['reveal', 'scores'].includes(this.phase) && !this.challenge ? { stake: p.challengeStake, pending: !!(this.pendingChallenge && this.pendingChallenge.playerId === id) } : null,
       nextIsBuzzer: !!(this.rounds[this.roundIndex + (this.phase === 'scores' ? 1 : 0)] && this.rounds[this.roundIndex + (this.phase === 'scores' ? 1 : 0)].type === 'buzzer'),
       teams: this.teams,
       team: ranking.teams.find((t) => t.id === p.team) || null,
@@ -1057,6 +1341,10 @@ class Game {
       },
       roundTypes: ROUND_TYPES,
       bonusTypes: BONUSES,
+      challenge: this.challengeView('admin'),
+      forceGold: this.forceGold,
+      freezeNext: [...this.freezeNext],
+      pendingChallenge: this.pendingChallenge,
       // L'animateur voit la bonne réponse pendant la question.
       solution: q && this.phase === 'question' ? (q.answerLabel || Object.fromEntries(Object.entries(q.variants).map(([lv, v]) => [lv, v.choices[v.correct]]))) : null,
     };

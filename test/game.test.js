@@ -36,6 +36,7 @@ function lib(extra = {}) {
     questions: content.loadQuestions(DATA),
     zoom: content.loadZoom(),
     images: [],
+    defis: content.loadDefis(),
     blindtest: Array.from({ length: 12 }, (_, i) => ({ id: 't' + i, src: '/x/' + i, answer: `Artiste ${i} – Titre ${i}`, theme: '', level: 'adulte' })),
     ...extra,
   };
@@ -493,6 +494,81 @@ test('bonus : remontada à mi-partie et pari final', () => {
   clock.advance(1300);
   assert.strictEqual(game.players.get(ps[0].id).score, s0 - Math.round(s0 * 0.5));
   assert.ok(game.players.get(ps[1].id).score > s1 + Math.round(s1 * 0.5));
+});
+
+test('animateur : points à tous, question en or décrétée, gel, annulation, buzzer surprise, message', () => {
+  const { game, clock } = make();
+  const a = game.join({ name: 'A', level: 'adulte' });
+  const b = game.join({ name: 'B', level: 'adulte' });
+  game.setConfig({ rounds: [{ type: 'culture', count: 3 }] });
+  game.start();
+  game.scoreAll(100);
+  assert.strictEqual(game.players.get(b.id).score, 100);
+  until(game, clock, 'question');
+  reply(game, a.id, true);
+  const before = game.players.get(a.id).score;
+  assert.strictEqual(game.declareGold(), 'now');
+  assert.ok(game.players.get(a.id).score - 100 > (before - 100) * 1.9, 'points recalculés');
+  // Gel : B ne peut plus répondre, et la question se termine sans lui.
+  assert.strictEqual(game.freeze(b.id), 'now');
+  assert.strictEqual(reply(game, b.id, true).reason, 'frozen');
+  clock.advance(1300);
+  assert.strictEqual(game.phase, 'reveal');
+  // Annulation : retour aux scores d'avant la question.
+  game.cancelQuestion();
+  assert.strictEqual(game.players.get(a.id).score, 100);
+  assert.ok(game.current.cancelled);
+  game.surpriseBuzzer(3);
+  assert.strictEqual(game.rounds[1].type, 'buzzer');
+  game.setTvMessage('Pause dessert ! 🍰');
+  assert.strictEqual(game.tvView().tvMessage.text, 'Pause dessert ! 🍰');
+  game.setTvMessage('');
+  assert.strictEqual(game.tvMessage, null);
+  game.giveJoker(b.id, 'steal');
+  assert.strictEqual(game.players.get(b.id).jokers.steal, 2);
+});
+
+test('défi « Dessine ou mime » : bonus misé, trouvé ou raté, puis la partie reprend', () => {
+  const { game, clock } = make({ bonuses: ['streak', 'challenge'] });
+  const a = game.join({ name: 'Léa', level: 'enfant' });
+  const b = game.join({ name: 'Tom', level: 'adulte' });
+  game.setConfig({ rounds: [{ type: 'culture', count: 5 }] });
+  game.start();
+  until(game, clock, 'question');
+  for (let i = 0; i < 3; i++) {
+    reply(game, a.id, true);
+    reply(game, b.id, false);
+    clock.advance(1300);
+    if (i < 2) until(game, clock, 'question');
+  }
+  assert.strictEqual(game.players.get(a.id).challengeStake, 100);
+  assert.ok(game.playerView(a.id).challengeOffer);
+  game.acceptChallenge(a.id);
+  until(game, clock, 'challenge');
+  const view = game.challengeView(a.id);
+  assert.ok(view.word && view.mine);
+  assert.strictEqual(game.challengeView(b.id).word, null, 'les autres ne voient pas le mot');
+  game.chooseChallengeMode(a.id, 'draw');
+  assert.strictEqual(game.challenge.step, 'play');
+  assert.strictEqual(game.challengeBuzz(a.id).ok, false);
+  assert.ok(game.challengeBuzz(b.id).ok);
+  const sa = game.players.get(a.id).score;
+  const sb = game.players.get(b.id).score;
+  game.judgeChallenge(true);
+  assert.strictEqual(game.players.get(a.id).score, sa + 100, 'bonus doublé');
+  assert.strictEqual(game.players.get(b.id).score, sb + 300);
+  clock.advance(7000);
+  assert.strictEqual(game.phase, 'question', 'la partie reprend');
+  assert.strictEqual(game.questionIndex, 3);
+  // Défi lancé par l'animateur, raté : rien à perdre.
+  clock.advance(60000);
+  game.hostChallenge(b.id);
+  clock.advance(20000);
+  assert.strictEqual(game.challenge.mode, 'draw', 'dessin par défaut');
+  const s2 = game.players.get(b.id).score;
+  clock.advance(60000);
+  assert.strictEqual(game.challenge.step, 'done');
+  assert.strictEqual(game.players.get(b.id).score, s2);
 });
 
 console.log(`${count} tests réussis`);

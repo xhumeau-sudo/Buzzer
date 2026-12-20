@@ -11,8 +11,9 @@
   let dirty = false;
   let rafId = null;
   let keys = { game: '', players: '', setup: '' };
+  let playing = Buzzer.storage.get('hostPlays') === '1'; // l'animateur joue aussi : on masque les réponses
 
-  const PHASES = { lobby: 'Salle d’attente', intro: 'Annonce de la manche', bet: 'Pari final', question: 'Question en cours', reveal: 'Réponse affichée', scores: 'Classement', final: 'Podium final' };
+  const PHASES = { lobby: 'Salle d’attente', intro: 'Annonce de la manche', bet: 'Pari final', challenge: 'Défi « Dessine ou mime »', question: 'Question en cours', reveal: 'Réponse affichée', scores: 'Classement', final: 'Podium final' };
   const DIFFS = [['1', '★ Facile'], ['2', '★★ Moyen'], ['3', '★★★ Difficile'], ['mix', 'Mélangé'], ['prog', 'Progressif']];
   const SOURCES = { blindtest: 'Musique', zoom: 'Zoom mystère', images: 'Photos' };
 
@@ -59,6 +60,7 @@
       themesOff: (s.themesOff || []).slice(),
       difficulty: { ...s.difficulty },
       answerTime: s.answerTime,
+      challengeTime: s.challengeTime,
       bonuses: { ...(s.bonuses || {}) },
     };
   }
@@ -85,7 +87,7 @@
   function renderGame() {
     const s = state;
     const q = s.question;
-    const key = JSON.stringify([s.phase, s.paused, s.round, q && q.id, q && q.answered.length, q && q.buzz, s.solution, s.players.length, s.players.filter((p) => p.connected).length, s.autoAdvance, s.rounds, s.betting]);
+    const key = JSON.stringify([s.phase, s.paused, s.round, q && q.id, q && q.answered.length, q && q.buzz, s.solution, s.players.length, s.players.filter((p) => p.connected).length, s.autoAdvance, s.rounds, s.betting, s.challenge, s.pendingChallenge, s.forceGold, s.tvMessage, q && [q.gold, q.cancelled, q.frozen], playing]);
     if (key === keys.game) return;
     keys.game = key;
     const el = $('#tab-game');
@@ -107,10 +109,19 @@
         <div class="progress ${s.phase === 'final' ? 'hidden' : ''}"><i id="prog"></i></div>
         ${q && (s.phase === 'question' || s.phase === 'reveal') && (q.gold || q.finale || q.bet) ? `<p class="hint bonus-line">${q.gold ? '⭐ Question en or (×2) ' : ''}${q.finale ? '🏁 Finale (×3) ' : ''}${q.bet ? '🎲 Question du pari' : ''}</p>` : ''}
         ${s.phase === 'bet' && s.betting ? `<p class="hint">${s.betting.filter((p) => p.share).length}/${s.betting.length} ont misé</p>` : ''}`;
-      if (q && q.buzz && q.buzz.current && s.phase === 'question') {
+      const c = s.challenge;
+      if (s.phase === 'challenge' && c) {
+        html += `<div class="buzzcard"><div class="who">🎨 Défi de ${esc(c.avatar)} ${esc(c.name)} · ${c.fromBonus ? 'mise' : 'à gagner'} ${fmt(c.stake)} pts</div>
+          <div class="solution">${playing ? 'Mot masqué (tu joues aussi)' : `Mot : <b>${esc(c.word || '')}</b> <span class="hint">${esc(c.category || '')}</span>`}</div>
+          <p class="hint">${c.step === 'choose' ? 'Le joueur choisit : dessin ou mime…' : c.step === 'play' ? (c.mode === 'draw' ? '✏️ Il dessine' : '🎭 Il mime') : c.result && c.result.found ? `Trouvé par ${esc(c.result.finder.name)}` : 'Terminé'}</p>
+          ${c.buzz.current ? `<div class="who">${esc(c.buzz.current.avatar)} ${esc(c.buzz.current.name)} propose une réponse</div><div class="grid2"><button class="btn green big" data-act="challengeJudge" data-ok="1">✔ Trouvé</button><button class="btn red big" data-act="challengeJudge" data-ok="0">✖ Non</button></div>` : ''}
+          <button class="btn ghost sm" data-act="challengeStop" ${c.step === 'done' ? '' : 'data-confirm="Arrêter le défi sans points ?"'}>${c.step === 'done' ? '⏭ Reprendre la partie' : '✋ Arrêter le défi'}</button></div>`;
+      } else if (q && q.buzz && q.buzz.current && s.phase === 'question') {
         html += `<div class="buzzcard"><div class="who">${esc(q.buzz.current.avatar)} ${esc(q.buzz.current.name)} a buzzé</div>
-          <div class="solution">Bonne réponse : <b>${esc(s.solution || '')}</b></div>
+          <div class="solution">${playing ? 'Réponse masquée (tu joues aussi)' : `Bonne réponse : <b>${esc(s.solution || '')}</b>`}</div>
           <div class="grid2"><button class="btn green big" data-act="judge" data-ok="1">✔ Bonne</button><button class="btn red big" data-act="judge" data-ok="0">✖ Fausse</button></div></div>`;
+      } else if (s.solution && s.phase === 'question' && playing) {
+        html += '<div class="solution hint">Réponse masquée : tu joues aussi.</div>';
       } else if (s.solution && s.phase === 'question') {
         html += `<div class="solution">${typeof s.solution === 'string'
           ? `Réponse : <b>${esc(s.solution)}</b>`
@@ -118,7 +129,11 @@
       }
       if (q && s.phase === 'question' && !q.buzz) html += `<p class="hint">${q.answered.length}/${connected} ont répondu</p>`;
       if (q && (s.phase === 'question' || s.phase === 'reveal')) html += '<button class="btn ghost sm" data-act="flag" data-confirm="Signaler cette question ? Elle ne sera plus posée, et tu pourras la faire corriger.">🚩 Signaler cette question</button>';
-      if (s.phase !== 'final') {
+      if (s.pendingChallenge) {
+        const pp = s.players.find((p) => p.id === s.pendingChallenge.playerId);
+        html += `<p class="hint">🎨 ${esc(pp ? pp.name : '')} tente un défi (${fmt(s.pendingChallenge.stake)} pts) : il commence à l’étape suivante.</p>`;
+      }
+      if (s.phase !== 'final' && s.phase !== 'challenge') {
         const nextLabel = { intro: 'Commencer la manche', bet: 'Fermer les paris', question: 'Afficher la réponse', reveal: 'Question suivante', scores: 'Manche suivante' }[s.phase];
         const waitingVerdict = q && q.buzz && q.buzz.current && s.phase === 'question';
         html += `<button class="btn big" data-act="next" ${s.paused || waitingVerdict ? 'disabled' : ''}>⏭ ${nextLabel}</button>
@@ -126,7 +141,7 @@
             <button class="btn ghost" data-act="${s.paused ? 'resume' : 'pause'}" ${waitingVerdict ? 'disabled' : ''}>${s.paused ? '▶ Reprendre' : '⏸ Pause'}</button>
             <button class="btn ghost" data-act="skipRound">Passer la manche</button>
           </div>`;
-      } else {
+      } else if (s.phase === 'final') {
         html += '<p class="hint">La partie est terminée : le podium est affiché sur la télé.</p>';
       }
       html += '</div>';
@@ -136,9 +151,29 @@
           ${s.phase !== 'final' ? '<button class="btn ghost sm" data-act="endGame" data-confirm="Terminer la partie et afficher le podium ?">Terminer (podium)</button>' : '<span></span>'}
           <button class="btn ghost sm" data-act="lobby" data-confirm="Revenir à la salle d’attente ? Les scores seront remis à zéro.">Nouvelle partie</button>
         </div></div>`;
+      if (s.phase !== 'final') html += powersHtml(s, q);
     }
+    html += `<div class="card"><label class="check"><input type="checkbox" id="playing" ${playing ? 'checked' : ''}> Je joue aussi (masquer les bonnes réponses ici)</label>
+      <p class="hint">Rejoins la partie avec ton téléphone comme les autres ; cette page ne t’affichera plus les réponses.</p></div>`;
     el.innerHTML = html;
     progressLoop();
+  }
+
+  // ---------- Pouvoirs de l'animateur ----------
+  function powersHtml(s, q) {
+    const inQ = q && s.phase === 'question';
+    const goldLabel = inQ ? (q.gold ? '⭐ Question en or (active)' : '⭐ Celle-ci vaut double !') : s.forceGold ? '⭐ Prochaine en or ✔' : '⭐ Prochaine en or';
+    return `<div class="card powers"><h2>Pouvoirs de l’animateur</h2>
+      <div class="grid2">
+        <button class="btn ghost sm" data-act="gold" ${inQ && q.gold ? 'disabled' : ''}>${goldLabel}</button>
+        <button class="btn ghost sm" data-act="surprise" data-confirm="Ajouter une manche Buzzer éclair (3 questions) juste après celle-ci ?" ${s.availability.buzzer ? '' : 'disabled'}>⚡ Buzzer surprise</button>
+        <button class="btn ghost sm" data-act="scoreAll" data-delta="100">🎁 +100 à tous</button>
+        <button class="btn ghost sm" data-act="scoreAll" data-delta="-100">🌧 −100 à tous</button>
+      </div>
+      ${q && ['question', 'reveal'].includes(s.phase) && !q.cancelled ? '<button class="btn ghost sm" data-act="cancelQuestion" data-confirm="Annuler cette question ? Les points et les jokers joués dessus sont rendus.">🚫 Annuler la question (contestée)</button>' : ''}
+      <form id="msgForm" class="msg-row"><input id="msgText" maxlength="120" placeholder="Message sur la télé (ex. Pause dessert ! 🍰)" value="${esc(s.tvMessage ? s.tvMessage.text : '')}"><button class="btn sm">📢 Afficher</button></form>
+      ${s.tvMessage ? '<button class="btn ghost sm" data-act="message">Retirer le message</button>' : ''}
+      <p class="hint">Geler un joueur, lui offrir un joker ou lui lancer un défi « Dessine ou mime » : onglet Joueurs.</p></div>`;
   }
 
   document.addEventListener('click', (e) => {
@@ -147,12 +182,26 @@
     if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
     const type = b.dataset.act;
     if (type === 'judge') act('judge', { ok: b.dataset.ok === '1' });
+    else if (type === 'challengeJudge') act('challengeJudge', { ok: b.dataset.ok === '1' });
+    else if (type === 'scoreAll') act('scoreAll', { delta: Number(b.dataset.delta) });
+    else if (type === 'message') act('message', { text: '' });
+    else if (type === 'gold') act('gold', {}).then((ok) => ok && Buzzer.toast('⭐ Question en or !'));
+    else if (type === 'freeze') act('freeze', { id: b.dataset.id }).then((ok) => ok && Buzzer.toast('❄️ C’est noté'));
+    else if (type === 'challenge') act('challenge', { id: b.dataset.id });
     else if (type === 'player') act('player', { id: b.dataset.id, scoreDelta: Number(b.dataset.delta) });
     else if (type === 'kick') act('kick', { id: b.dataset.id });
     else if (type === 'flag') act('flag', {}).then((ok) => ok && Buzzer.toast('Question signalée : elle ne sera plus posée'));
     else act(type, {});
   });
+  document.addEventListener('submit', (e) => {
+    if (e.target.id !== 'msgForm') return;
+    e.preventDefault();
+    const text = $('#msgText').value.trim();
+    document.activeElement.blur();
+    act('message', { text }).then((ok) => ok && Buzzer.toast(text ? '📢 Message affiché sur la télé' : 'Message retiré'));
+  });
   document.addEventListener('change', (e) => {
+    if (e.target.id === 'playing') { playing = e.target.checked; Buzzer.storage.set('hostPlays', playing ? '1' : '0'); keys.game = ''; render(); return; }
     if (e.target.id === 'auto') {
       // Changeable en cours de partie : le serveur l'accepte hors salle d'attente via une action dédiée.
       act('auto', { autoAdvance: e.target.checked });
@@ -176,7 +225,7 @@
   // ---------- Onglet Joueurs ----------
   function renderPlayers() {
     const s = state;
-    const key = JSON.stringify([s.players, s.mode, s.teams, s.phase]);
+    const key = JSON.stringify([s.players, s.mode, s.teams, s.phase, s.freezeNext, s.question && s.question.frozen, s.bonuses]);
     if (key === keys.players) return;
     // Ne pas reconstruire la liste pendant qu'un menu déroulant est ouvert.
     if (document.activeElement && document.activeElement.tagName === 'SELECT' && $('#tab-players').contains(document.activeElement)) return;
@@ -198,7 +247,18 @@
           <button class="btn ghost sm icon" data-act="player" data-id="${p.id}" data-delta="100" aria-label="Ajouter 100 points à ${esc(p.name)}">+100</button>
           <button class="btn ghost sm icon" data-act="kick" data-id="${p.id}" data-confirm="Retirer ${esc(p.name)} de la partie ?" aria-label="Retirer ${esc(p.name)}">🗑</button>
         </div>
+        ${s.phase !== 'lobby' && s.phase !== 'final' ? `<div class="tools powers-row">
+          <button class="btn ghost sm" data-act="freeze" data-id="${p.id}">${frozenState(p.id)}</button>
+          <select data-give="${p.id}" aria-label="Offrir un joker à ${esc(p.name)}"><option value="">🎁 Offrir un joker…</option><option value="double">💰 Double mise</option><option value="fifty">✂️ 50/50</option><option value="steal">🦹 Vol</option></select>
+          <button class="btn ghost sm" data-act="challenge" data-id="${p.id}" data-confirm="Lancer un défi « Dessine ou mime » pour ${esc(p.name)} maintenant ?">🎨 Défi</button>
+        </div>` : ''}
       </div>`).join('');
+  }
+  function frozenState(id) {
+    const q = state.question;
+    if (q && state.phase === 'question' && (q.frozen || []).includes(id)) return '❄️ Gelé (dégeler)';
+    if ((state.freezeNext || []).includes(id)) return '❄️ Gelé à la prochaine';
+    return '❄️ Geler';
   }
   function jokerLine(p) {
     const b = state.bonuses || {};
@@ -207,6 +267,8 @@
     return parts.length || p.armedDouble ? ` · jokers ${parts.join(' ')}${p.armedDouble ? ' (double mise armée)' : ''}` : '';
   }
   $('#tab-players').addEventListener('change', (e) => {
+    const give = e.target.closest('select[data-give]');
+    if (give) { const kind = give.value; give.value = ''; give.blur(); if (kind) act('giveJoker', { id: give.dataset.give, kind }).then((ok) => ok && Buzzer.toast('🎁 Joker offert')); return; }
     const sel = e.target.closest('select[data-field]');
     if (!sel) return;
     sel.blur();
@@ -271,6 +333,8 @@
         <h2 style="margin-top:8px">Bonus et jokers</h2>
         <p class="hint">Les jokers (double mise, 50/50, vol) : un de chaque par joueur et par partie, utilisés depuis le téléphone.</p>
         <div class="stack">${Object.entries(s.bonusTypes || {}).map(([k, b]) => `<label class="check"><input type="checkbox" data-bonus="${k}" ${d.bonuses[k] ? 'checked' : ''}> <span><b>${b.icon} ${esc(b.label)}</b><br><small class="hint">${esc(b.hint)}</small></span></label>`).join('')}</div>
+
+        <label class="field">Défi « Dessine ou mime » : temps pour faire deviner<select id="challengeTime">${[30, 45, 60, 90].map((n) => `<option value="${n}" ${n === d.challengeTime ? 'selected' : ''}>${n} secondes</option>`).join('')}</select></label>
 
         <h2 style="margin-top:8px">Nombre de propositions</h2>
         <div class="grid3">${LEVEL_ORDER.map((lv) => `<label class="field">${LEVELS[lv].icon} ${LEVELS[lv].plural}<select data-choices="${lv}">${[2, 3, 4, 5, 6, 7, 8].map((n) => `<option ${n === d.choiceCounts[lv] ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`).join('')}</div>
@@ -373,6 +437,7 @@
     } else if (t.dataset.team !== undefined) { draft.teamNames[Number(t.dataset.team)] = t.value; dirty = true; $('#saveCfg').disabled = false; $('#saveCfg').textContent = 'Enregistrer les réglages'; }
     else if (t.dataset.diff) { draft.difficulty[t.dataset.diff] = t.value; t.blur(); touch(); }
     else if (t.id === 'answerTime') { draft.answerTime = Number(t.value); t.blur(); touch(); }
+    else if (t.id === 'challengeTime') { draft.challengeTime = Number(t.value); t.blur(); touch(); }
     else if (t.dataset.choices) { draft.choiceCounts[t.dataset.choices] = Number(t.value); t.blur(); touch(); }
     else if (t.dataset.delay) { draft.buzzDelays[t.dataset.delay] = Number(t.value); t.blur(); touch(); }
     else if (t.dataset.bonus) { draft.bonuses[t.dataset.bonus] = t.checked; t.blur(); touch(); }

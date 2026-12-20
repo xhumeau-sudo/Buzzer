@@ -99,3 +99,8 @@ section { display: flex; flex-direction: column; gap: 12px; }
 .bgs .thumb { display: block; aspect-ratio: 16 / 9; border-radius: 8px; background: var(--bg) center / cover no-repeat; }
 .bgs .thumb.plain { background: var(--bg-fx), var(--bg); border: 1px solid var(--line); }
 .bgs button[aria-pressed=true] { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold); }
+
+/* Pouvoirs de l'animateur */
+.powers h2 { margin-top: 0; }
+.msg-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.powers-row { grid-template-columns: auto 1fr auto !important; margin-top: 6px; }

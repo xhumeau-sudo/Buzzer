@@ -158,3 +158,20 @@ html[data-bg] .q-text, html[data-bg] h1:not(.brand), html[data-bg] h2 { text-sha
 .bet small { color: var(--muted); }
 .bet.on { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 20%, var(--card)); }
 .bet:disabled { opacity: .4; }
+
+/* ---------- Défi « Dessine ou mime » ---------- */
+.offer { display: flex; align-items: center; gap: 12px; text-align: left; width: 100%; background: linear-gradient(90deg, #6d28d9, #db2777); color: #fff; border: 0; border-radius: 16px; padding: 12px 14px; font: inherit; cursor: pointer; box-shadow: 0 6px 20px #db277755; animation: shine 1.6s ease-in-out infinite; }
+.offer .emoji { font-size: 30px; flex: none; }
+.offer div { flex: 1; }
+.offer b { display: block; font-size: 17px; }
+.offer small { display: block; font-size: 13px; opacity: .9; }
+.offer .go { background: #fff; color: #6d28d9; font-weight: 900; border-radius: 999px; padding: 8px 12px; white-space: nowrap; }
+.offer.on { animation: none; }
+.secret { font-size: clamp(28px, 9vw, 44px); line-height: 1.1; margin: 4px 0; color: var(--gold); }
+.secret-sm { color: var(--gold); }
+.modes { width: 100%; }
+.pad { width: 100%; background: #0d1326; border: 2px solid var(--line); border-radius: 14px; touch-action: none; display: block; }
+.pad-tools { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.pad-tools button { min-width: 40px; height: 40px; border-radius: 999px; border: 2px solid var(--line); background: var(--card); color: var(--text); font: inherit; font-weight: 700; padding: 0 10px; }
+.pad-tools button[aria-pressed="true"] { outline: 3px solid var(--gold); outline-offset: 2px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

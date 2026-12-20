@@ -152,4 +152,23 @@ function loadPlaylist() {
   return data.tracks.map(([artist, title, level, theme]) => ({ artist, title, level: levelOf(level), theme: theme || '' }));
 }
 
-module.exports = { loadBackgrounds, loadQuestions, loadZoom, loadImages, loadLocalTracks, loadPlaylist, labelFromFile, normalizeQuestion };
+// Mots du défi « Dessine ou mime » : ceux fournis, plus ceux ajoutés dans data/defis.json.
+function loadDefis(dataDir) {
+  const out = [];
+  const add = (obj, src) => {
+    for (const level of ['enfant', 'ado', 'adulte']) {
+      const list = Array.isArray(obj && obj[level]) ? obj[level] : [];
+      list.forEach((w, i) => {
+        const word = String(Array.isArray(w) ? w[0] : (w && w.word) || w || '').trim().slice(0, 60);
+        if (!word) return;
+        const cat = String(Array.isArray(w) ? w[1] || '' : (w && w.cat) || '').trim().slice(0, 30);
+        out.push({ id: `defi-${src}-${level}-${i}`, level, word, cat });
+      });
+    }
+  };
+  add(readJson(path.join(__dirname, 'content', 'defis.json'), {}), 'base');
+  if (dataDir) add(readJson(path.join(dataDir, 'defis.json'), {}), 'perso');
+  return out;
+}
+
+module.exports = { loadDefis, loadBackgrounds, loadQuestions, loadZoom, loadImages, loadLocalTracks, loadPlaylist, labelFromFile, normalizeQuestion };

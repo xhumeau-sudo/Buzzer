@@ -162,12 +162,19 @@
     $('#meScore').textContent = (s.me.streak >= 3 ? `🔥${s.me.streak} · ` : '') + fmt(s.me.score) + ' pts';
 
     const q = s.question;
-    const key = JSON.stringify([s.phase, s.round && s.round.index, q && q.id, q && q.myAnswer, q && q.buzz && [q.buzz.current, q.buzz.excludedMe], s.me.level, s.me.team, s.mode, s.paused, s.phase === 'scores' || s.phase === 'final' || s.phase === 'bet' ? [s.me.rank, s.me.score] : 0,
-      s.me.jokers, s.me.armedDouble, s.me.betShare, q && [q.removed, q.stealing], s.bonuses, s.announce]);
+    const drawing = s.phase === 'challenge' && s.challenge && s.challenge.mine && s.challenge.mode === 'draw' && s.challenge.step === 'play';
+    const key = JSON.stringify([s.phase, s.round && s.round.index, q && q.id, q && q.myAnswer, q && q.buzz && [q.buzz.current, q.buzz.excludedMe], s.me.level, s.me.team, s.mode, drawing ? 0 : s.paused, s.phase === 'scores' || s.phase === 'final' || s.phase === 'bet' ? [s.me.rank, s.me.score] : 0,
+      s.me.jokers, s.me.armedDouble, s.me.betShare, q && [q.removed, q.stealing, q.frozenMe, q.cancelled], s.bonuses, s.announce, s.challengeOffer,
+      s.challenge && [s.challenge.id, s.challenge.step, s.challenge.mode, s.challenge.result, s.challenge.mine && s.challenge.mode === 'draw' && s.challenge.step === 'play' ? 0 : [s.challenge.buzz, s.paused]]]);
+    // Le dessinateur garde sa feuille : on ne met à jour que la ligne d'état.
+    if (s.phase === 'challenge' && s.challenge && s.challenge.mine && s.challenge.mode === 'draw' && s.challenge.step === 'play' && $('#pad')) {
+      const st = $('#status');
+      if (st) st.textContent = s.challenge.buzz.current ? `🎤 ${s.challenge.buzz.current.name} propose une réponse…` : 'Dessine ! Les autres buzzent pour répondre.';
+    }
     if (key === renderedKey) return;
     renderedKey = key;
     cancelAnimationFrame(rafId);
-    ({ lobby: viewLobby, intro: viewIntro, bet: viewBet, question: viewQuestion, reveal: viewReveal, scores: viewScores, final: viewFinal }[s.phase] || viewLobby)();
+    ({ lobby: viewLobby, intro: viewIntro, bet: viewBet, challenge: viewChallenge, question: viewQuestion, reveal: viewReveal, scores: viewScores, final: viewFinal }[s.phase] || viewLobby)();
   }
 
   // ---------- Jokers ----------
@@ -309,6 +316,11 @@
 
   function viewQuestion() {
     const q = state.question;
+    if (q.frozenMe) {
+      app.innerHTML = `${head()}<div class="center"><div class="big emoji">❄️</div><h1>Gelé !</h1><p class="sub">L’animateur t’a gelé pour cette question. Tu rejoues à la suivante.</p></div>`;
+      timeLoop();
+      return undefined;
+    }
     if (q.buzz) return viewBuzz();
     const answered = q.myAnswer !== null;
     app.innerHTML = `${head()}
@@ -376,20 +388,37 @@
     timeLoop();
   }
 
+  function offerHtml() {
+    const o = state.challengeOffer;
+    if (!o) return '';
+    if (o.pending) return '<div class="offer on"><span class="emoji">🎨</span><div><b>Défi accepté !</b><small>Il commence dans un instant : prépare-toi à dessiner ou mimer.</small></div></div>';
+    return `<button type="button" class="offer" id="offer"><span class="emoji">🎨</span><div><b>Défi : double ton bonus !</b><small>Mise tes ${fmt(o.stake)} pts : fais deviner un mot en dessinant ou en mimant. Trouvé : +${fmt(o.stake)}, raté : −${fmt(o.stake)}.</small></div><span class="go">Je tente !</span></button>`;
+  }
+  app.addEventListener('click', async (e) => {
+    if (!e.target.closest('#offer')) return;
+    const r = await Buzzer.emit(socket, 'challengeAccept', {});
+    if (!r.ok) Buzzer.toast(r.error || 'Défi impossible');
+  });
+
   function viewReveal() {
     const q = state.question;
+    if (q.cancelled) {
+      app.innerHTML = `${head()}<div class="center"><div class="big emoji">🚫</div><h1>Question annulée</h1><p class="sub">L’animateur l’a annulée : les points sont remis comme avant.</p></div>`;
+      $('#time').classList.add('hidden');
+      return;
+    }
     let verdict;
     if (q.buzz) {
       if (q.points) verdict = `<div class="verdict ok"><span class="emoji">🎉</span><b>Bravo ! +${fmt(q.points)}</b></div>`;
       else verdict = `<div class="verdict none"><span class="emoji">🔔</span><b>${esc(q.answerLabel || '')}</b><small>C’était la bonne réponse</small></div>`;
-      app.innerHTML = `${head()}<div class="center">${verdict}${extrasHtml()}<p class="sub">Regarde la télé…</p></div>${jokersHtml(false)}`;
+      app.innerHTML = `${head()}<div class="center">${verdict}${extrasHtml()}${offerHtml()}<p class="sub">Regarde la télé…</p></div>${jokersHtml(false)}`;
       $('#time').classList.add('hidden');
       return;
     }
     if (q.myAnswer === null) verdict = '<div class="verdict none"><span class="emoji">⏰</span><b>Trop tard !</b><small>Tu n’as pas répondu à temps</small></div>';
     else if (q.myAnswer === q.correct) verdict = `<div class="verdict ok"><span class="emoji">🎉</span><b>Bravo ! +${fmt(q.points)}</b></div>`;
     else verdict = `<div class="verdict ko"><span class="emoji">😬</span><b>Raté !</b><small>La bonne réponse : ${esc(q.choices[q.correct])}</small></div>`;
-    app.innerHTML = `${head()}${verdict}${extrasHtml()}
+    app.innerHTML = `${head()}${verdict}${extrasHtml()}${offerHtml()}
       ${choicesHtml(q, 'locked revealed')}
       ${q.info ? `<p class="info">${Buzzer.infoHtml(q.info, q.infoType)}</p>` : ''}
       ${jokersHtml(false)}`;
@@ -410,6 +439,7 @@
       <span class="tag">${fmt(state.me.score)} points</span>
       ${t ? `<span class="tag" style="border-color:${esc(t.color)}">Équipe ${esc(t.name)} : ${fmt(t.score)} pts</span>` : ''}
       <p class="sub">Le classement est sur la télé.</p>
+      ${offerHtml()}
       ${jokersHtml(false)}
     </div>`;
   }
@@ -424,14 +454,146 @@
     </div>`;
   }
 
+  // ---------- Défi « Dessine ou mime » ----------
+  const COLORS = ['#ffffff', '#f5c24c', '#e5484d', '#3e8ef7', '#30a46c', '#ff7ac8', '#111111'];
+  function viewChallenge() {
+    const c = state.challenge;
+    if (!c) return viewLobby();
+    const stakeLine = c.fromBonus ? `Mise : ${fmt(c.stake)} pts` : `À gagner : ${fmt(c.stake)} pts`;
+    if (c.step === 'done') {
+      const r = c.result || {};
+      const meFound = r.finder && r.finder.id === state.me.id;
+      app.innerHTML = `<div class="center">
+        <div class="big emoji">${r.found ? '🎉' : r.stopped ? '✋' : '⌛'}</div>
+        <h1>${r.stopped ? 'Défi arrêté' : r.found ? (c.mine ? 'Bien joué !' : meFound ? 'Tu as trouvé !' : `${esc(r.finder.name)} a trouvé !`) : 'Personne n’a trouvé…'}</h1>
+        <p class="sub">C’était : <b>${esc(c.word || '')}</b></p>
+        ${c.mine && r.drawerPts ? `<span class="tag">${r.drawerPts > 0 ? '+' : ''}${fmt(r.drawerPts)} pts</span>` : ''}
+        ${meFound ? `<span class="tag">+${fmt(r.finder.points)} pts</span>` : ''}
+      </div>`;
+      return;
+    }
+    if (c.mine && c.step === 'choose') {
+      app.innerHTML = `<div class="center">
+        <p class="sub">🎨 Ton défi · ${esc(stakeLine)}</p>
+        <span class="tag">${esc(c.category || 'À deviner')}</span>
+        <h1 class="secret">${esc(c.word)}</h1>
+        <p class="sub">Garde-le secret ! Comment veux-tu le faire deviner ?</p>
+        <div class="grid2 modes"><button type="button" class="btn" data-mode="draw">✏️ Je dessine</button><button type="button" class="btn" data-mode="mime">🎭 Je mime</button></div>
+        <div class="bar-time" id="time"><i></i></div>
+      </div>`;
+      app.querySelector('.modes').addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-mode]');
+        if (!b) return;
+        const r = await Buzzer.emit(socket, 'challengeMode', { mode: b.dataset.mode });
+        if (!r.ok) Buzzer.toast(r.error || 'Impossible');
+      });
+      timeLoop();
+      return;
+    }
+    if (c.mine && c.mode === 'draw') return viewPad(c);
+    if (c.mine) {
+      app.innerHTML = `<div class="center">
+        <div class="big emoji">🎭</div>
+        <h1 class="secret">${esc(c.word)}</h1>
+        <span class="tag">${esc(c.category || '')}</span>
+        <p class="sub">Mime ! Sans parler ni montrer de lettres. Les autres buzzent pour répondre.</p>
+        <div class="status" id="status">${c.buzz.current ? `🎤 ${esc(c.buzz.current.name)} propose une réponse…` : ''}</div>
+        <div class="bar-time" id="time"><i></i></div>
+      </div>`;
+      timeLoop();
+      return;
+    }
+    // Les autres joueurs : on regarde la télé et on buzze.
+    if (c.step === 'choose') {
+      app.innerHTML = `<div class="center"><div class="big emoji">${esc(c.avatar)}</div><h1>Défi de ${esc(c.name)}</h1><p class="sub">${esc(c.name)} découvre son mot… Prépare-toi à buzzer !</p></div>`;
+      return;
+    }
+    const b = c.buzz;
+    let label = 'J’AI TROUVÉ !';
+    let sub = 'Réponds à voix haute';
+    let disabled = !!state.paused;
+    if (b.mineBuzz) { label = 'À TOI !'; sub = 'Dis ta réponse'; disabled = true; }
+    else if (b.current) { label = '…'; sub = `${b.current.name} répond`; disabled = true; }
+    else if (b.excludedMe) { label = '✖'; sub = 'Raté pour ce défi'; disabled = true; }
+    app.innerHTML = `<div class="q-head"><span>${c.mode === 'draw' ? '✏️ Dessin' : '🎭 Mime'} de ${esc(c.name)}</span><span>${esc(c.category || '')}</span></div>
+      <div class="bar-time" id="time"><i></i></div>
+      <p class="q-text" style="text-align:center">Regarde la télé${c.mode === 'mime' ? ' et ' + esc(c.name) : ''} : qu’est-ce que c’est ?</p>
+      <div class="buzz-wrap"><button class="buzz" id="cbuzz" type="button" ${disabled ? 'disabled' : ''}><span>${esc(label)}</span><small>${esc(sub)}</small></button></div>`;
+    $('#cbuzz').addEventListener('pointerdown', async (e) => {
+      e.preventDefault();
+      if ($('#cbuzz').disabled) return;
+      Buzzer.vibrate(80);
+      const r = await Buzzer.emit(socket, 'challengeBuzz', {});
+      if (r && !r.ok && r.reason === 'taken') Buzzer.toast('Trop tard, quelqu’un a buzzé', 1200);
+    });
+    timeLoop();
+  }
+
+  // Feuille de dessin : les traits partent vers la télé par petits paquets.
+  function viewPad(c) {
+    app.innerHTML = `<div class="q-head"><span>✏️ <b class="secret-sm">${esc(c.word)}</b></span><span>${esc(c.category || '')}</span></div>
+      <div class="bar-time" id="time"><i></i></div>
+      <canvas id="pad" class="pad"></canvas>
+      <div class="pad-tools">${COLORS.map((col, i) => `<button type="button" data-col="${col}" style="background:${col}" aria-label="Couleur ${i + 1}" ${i === 0 ? 'aria-pressed="true"' : ''}></button>`).join('')}
+        <button type="button" data-w="5" aria-pressed="true">fin</button><button type="button" data-w="14">gros</button><button type="button" id="padClear">🗑</button></div>
+      <div class="status" id="status">Dessine ! Les autres buzzent pour répondre.</div>`;
+    const cv = $('#pad');
+    const ratio = window.devicePixelRatio || 1;
+    const rect = cv.getBoundingClientRect();
+    // Même format que la télé (16:9 couché) pour que le dessin ne soit pas déformé.
+    const h = Math.min(rect.width * 0.75, window.innerHeight * 0.55);
+    cv.style.height = h + 'px';
+    cv.width = rect.width * ratio; cv.height = h * ratio;
+    const g = cv.getContext('2d');
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    let color = COLORS[0];
+    let width = 5;
+    let last = null;
+    let batch = [];
+    let isNew = true;
+    const flush = () => {
+      if (!batch.length) return;
+      socket.emit('draw', { pts: batch, c: color, w: width, n: isNew });
+      isNew = false;
+      batch = [batch[batch.length - 1]];
+    };
+    const pos = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
+    cv.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); cv.setPointerCapture(e.pointerId);
+      last = pos(e); batch = [last]; isNew = true;
+      g.fillStyle = color; g.beginPath(); g.arc(last[0] * cv.width, last[1] * cv.height, width * ratio / 2, 0, Math.PI * 2); g.fill();
+    });
+    cv.addEventListener('pointermove', (e) => {
+      if (!last) return;
+      const p = pos(e);
+      g.strokeStyle = color; g.lineWidth = width * ratio;
+      g.beginPath(); g.moveTo(last[0] * cv.width, last[1] * cv.height); g.lineTo(p[0] * cv.width, p[1] * cv.height); g.stroke();
+      last = p; batch.push(p);
+      if (batch.length >= 12) flush();
+    });
+    const end = () => { if (!last) return; flush(); last = null; batch = []; };
+    cv.addEventListener('pointerup', end);
+    cv.addEventListener('pointercancel', end);
+    const tools = app.querySelector('.pad-tools');
+    tools.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.col) { color = b.dataset.col; tools.querySelectorAll('[data-col]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); }
+      else if (b.dataset.w) { width = Number(b.dataset.w); tools.querySelectorAll('[data-w]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); }
+      else if (b.id === 'padClear') { g.clearRect(0, 0, cv.width, cv.height); socket.emit('draw', { clear: true }); }
+    });
+    timeLoop();
+  }
+
   // ---------- Barre de temps et déverrouillage du buzzer ----------
   function timeLoop() {
     cancelAnimationFrame(rafId);
     const step = () => {
-      if (!state || (state.phase !== 'question' && state.phase !== 'bet')) return;
+      if (!state || !['question', 'bet', 'challenge'].includes(state.phase)) return;
       const bar = $('#time');
       const q = state.question;
-      const total = state.phase === 'bet' ? 15000 : state.questionMs || 20000;
+      const c = state.challenge;
+      const total = state.phase === 'bet' ? 15000 : state.phase === 'challenge' ? (c && c.step === 'play' ? c.duration || 60000 : 20000) : state.questionMs || 20000;
       const rem = Buzzer.remainingMs(state);
       if (bar && rem != null) {
         bar.firstElementChild.style.transform = `scaleX(${Math.min(1, rem / total)})`;

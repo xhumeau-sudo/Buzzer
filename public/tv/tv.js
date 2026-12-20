@@ -93,6 +93,7 @@
     state = s;
     $('#pause').classList.toggle('hidden', !s.paused);
     soundCues(prev, s);
+    syncMessage();
     render();
     syncAudio();
   });
@@ -121,6 +122,8 @@
       q ? [q.answered, q.buzz, q.jokers] : null,
       s.phase === 'bet' ? s.betting : null,
       s.announce,
+      s.challenge && [s.challenge.id, s.challenge.step, s.challenge.mode, s.challenge.buzz, s.challenge.result],
+      q ? [q.cancelled, q.frozen, q.gold] : null,
     ]);
   }
 
@@ -130,7 +133,7 @@
     const sameQuestion = state.question && renderedKey && JSON.parse(renderedKey)[3] === state.question.id && JSON.parse(renderedKey)[0] === state.phase;
     renderedKey = k;
     if (sameQuestion && state.phase === 'question') { updateQuestionLive(); return; }
-    const screens = { lobby: renderLobby, intro: renderIntro, bet: renderBet, question: renderQuestion, reveal: renderQuestion, scores: renderScores, final: renderFinal };
+    const screens = { lobby: renderLobby, intro: renderIntro, bet: renderBet, challenge: renderChallenge, question: renderQuestion, reveal: renderQuestion, scores: renderScores, final: renderFinal };
     stage.innerHTML = '';
     const el = document.createElement('section');
     el.className = 'screen';
@@ -173,6 +176,94 @@
     stage.appendChild(box);
     if (fire.length) setTimeout(() => Buzzer.sfx.fire(), 400);
   }
+
+  // ---------- Message de l'animateur ----------
+  function syncMessage() {
+    let box = $('#tvmsg');
+    const m = state.tvMessage;
+    if (!m) { if (box) box.remove(); return; }
+    if (box && box.dataset.at === String(m.at)) return;
+    if (!box) { box = document.createElement('div'); box.id = 'tvmsg'; box.className = 'tvmsg'; document.body.appendChild(box); }
+    box.dataset.at = String(m.at);
+    box.innerHTML = `<div class="tvmsg-in"><span class="emoji">📢</span><b>${esc(m.text)}</b></div>`;
+    Buzzer.sfx.reveal();
+  }
+
+  // ---------- Défi « Dessine ou mime » ----------
+  let drawId = null;
+  let drawOps = [];
+  function renderChallenge(el) {
+    const c = state.challenge;
+    if (!c) return;
+    const stake = c.fromBonus ? `mise ${fmt(c.stake)} pts` : `${fmt(c.stake)} pts à gagner`;
+    const head = topbar(`<span class="pill">🎨 Défi de ${esc(c.name)} · ${stake}</span>${c.step !== 'done' && !(c.buzz && c.buzz.current) ? timerHtml() : ''}`);
+    if (c.step === 'choose') {
+      el.innerHTML = `${head}<div class="center"><div class="round-icon emoji">${esc(c.avatar)}</div><h1 class="round-title">Défi de ${esc(c.name)} !</h1>
+        <div class="round-count">${esc(c.name)} découvre son mot secret et choisit : ✏️ dessin ou 🎭 mime</div>
+        <div class="round-theme">${esc(c.category || '')}</div></div>`;
+      return;
+    }
+    if (c.step === 'done') {
+      const r = c.result || {};
+      el.innerHTML = `${head}<div class="center"><div class="round-icon emoji">${r.found ? '🎉' : r.stopped ? '✋' : '⌛'}</div>
+        <h1 class="round-title">${r.stopped ? 'Défi arrêté' : r.found ? `${esc(r.finder.name)} a trouvé !` : 'Personne n’a trouvé…'}</h1>
+        <div class="round-theme">C’était : ${esc(c.word || '')}</div>
+        ${r.found ? `<div class="round-count">${esc(c.name)} +${fmt(r.drawerPts)} · ${esc(r.finder.name)} +${fmt(r.finder.points)}</div>` : r.drawerPts ? `<div class="round-count">${esc(c.name)} perd ${fmt(-r.drawerPts)} pts</div>` : ''}</div>`;
+      if (r.found) confetti();
+      return;
+    }
+    const b = c.buzz || {};
+    const side = b.current
+      ? `<div class="buzzed"><div class="emoji">${esc(b.current.avatar)}</div><div class="nm">${esc(b.current.name)}</div><div class="media-hint">propose une réponse…</div></div>`
+      : `<h2 class="media-prompt">${c.mode === 'draw' ? `${esc(c.name)} dessine !` : `Regardez ${esc(c.name)} !`}</h2><div class="media-hint">Vous avez trouvé ? Buzzez sur votre téléphone et répondez à voix haute.${c.category ? ` Catégorie : <b>${esc(c.category)}</b>` : ''}</div>`;
+    const ex = (b.excluded || []).map((id) => state.ranking.players.find((p) => p.id === id)).filter(Boolean);
+    el.innerHTML = `${head}<div class="q-wrap"><div class="media-q">
+      <div class="media-box board-box">${c.mode === 'draw' ? '<canvas id="board"></canvas>' : `<div class="mime emoji">🎭<span>${esc(c.avatar)}</span></div>`}</div>
+      <div class="media-side">${side}${ex.length ? `<div class="answered"><span class="lbl">Déjà raté :</span>${ex.map((p) => `<span class="emoji">${esc(p.avatar)}</span>`).join('')}</div>` : ''}</div>
+    </div></div>`;
+    if (c.mode === 'draw') {
+      if (drawId !== c.id) {
+        drawId = c.id; drawOps = [];
+        socket.emit('drawSync', {}, (r) => { if (r && r.id === c.id) { drawOps = r.ops; paintAll(); } });
+      }
+      paintAll();
+    }
+  }
+  function boardCtx() {
+    const cv = $('#board');
+    if (!cv) return null;
+    const box = cv.parentElement.getBoundingClientRect();
+    // Même rapport que la feuille du téléphone (4:3).
+    const w = Math.min(box.width, box.height * 4 / 3);
+    const h = w * 3 / 4;
+    if (cv.width !== Math.round(w)) { cv.width = Math.round(w); cv.height = Math.round(h); cv.style.width = w + 'px'; cv.style.height = h + 'px'; }
+    const g = cv.getContext('2d');
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    return { cv, g };
+  }
+  function paintOp(ctx, op) {
+    const { cv, g } = ctx;
+    if (op.clear) { g.clearRect(0, 0, cv.width, cv.height); return; }
+    const k = cv.width / 360; // épaisseur proportionnelle à la taille de la feuille
+    g.strokeStyle = op.c; g.fillStyle = op.c; g.lineWidth = op.w * k;
+    const p = op.pts;
+    if (p.length === 1) { g.beginPath(); g.arc(p[0][0] * cv.width, p[0][1] * cv.height, op.w * k / 2, 0, Math.PI * 2); g.fill(); return; }
+    g.beginPath(); g.moveTo(p[0][0] * cv.width, p[0][1] * cv.height);
+    for (let i = 1; i < p.length; i++) g.lineTo(p[i][0] * cv.width, p[i][1] * cv.height);
+    g.stroke();
+  }
+  function paintAll() {
+    const ctx = boardCtx();
+    if (!ctx) return;
+    ctx.g.clearRect(0, 0, ctx.cv.width, ctx.cv.height);
+    for (const op of drawOps) paintOp(ctx, op);
+  }
+  socket.on('draw', ({ id, op } = {}) => {
+    if (id !== drawId) { drawId = id; drawOps = []; }
+    if (op.clear) drawOps = []; else drawOps.push(op);
+    const ctx = boardCtx();
+    if (ctx) paintOp(ctx, op);
+  });
 
   function renderBet(el) {
     const list = (state.betting || []).slice().sort((a, b) => b.bet - a.bet || a.name.localeCompare(b.name, 'fr'));
@@ -268,7 +359,8 @@
     const total = state.ranking.players.filter((p) => p.connected).length;
     const j = q.jokers || {};
     const used = [j.doubles ? `💰 ×${j.doubles}` : '', j.fifty ? `✂️ ×${j.fifty}` : '', j.steals ? `🦹 ×${j.steals}` : ''].filter(Boolean).join(' ');
-    return `<div class="answered">${used ? `<span class="lbl jk">Jokers : ${used}</span>` : ''}<span class="lbl">${q.answered.length}/${total} ont répondu</span>${q.answered.map((id) => byId.get(id)).filter(Boolean).map((p) => `<span class="emoji" title="${esc(p.name)}">${esc(p.avatar)}</span>`).join('')}</div>`;
+    const frozen = (q.frozen || []).map((id) => byId.get(id)).filter(Boolean);
+    return `<div class="answered">${frozen.length ? `<span class="lbl jk">❄️ ${frozen.map((p) => esc(p.name)).join(', ')}</span>` : ''}${used ? `<span class="lbl jk">Jokers : ${used}</span>` : ''}<span class="lbl">${q.answered.length}/${total} ont répondu</span>${q.answered.map((id) => byId.get(id)).filter(Boolean).map((p) => `<span class="emoji" title="${esc(p.name)}">${esc(p.avatar)}</span>`).join('')}</div>`;
   }
 
   function resultsHtml() {
@@ -285,6 +377,10 @@
     const q = state.question;
     const r = state.round;
     const reveal = state.phase === 'reveal';
+    if (reveal && q.cancelled) {
+      el.innerHTML = `${topbar()}<div class="center"><div class="round-icon emoji">🚫</div><h1 class="round-title">Question annulée</h1><div class="round-count">Les points sont remis comme avant la question.</div></div>`;
+      return;
+    }
     const head = topbar(`${bonusPills()}<span class="pill">Question ${r.question}/${r.count}</span>${reveal ? '' : timerHtml()}`);
     if (q.media) return renderMediaQuestion(el, head, reveal);
 
@@ -426,8 +522,10 @@
       const rem = Buzzer.remainingMs(state);
       const q = state.question;
       const timer = $('#timer');
-      if (timer && state.phase === 'bet') {
-        const ratio = rem == null ? 1 : Math.min(1, rem / 15000);
+      if (timer && (state.phase === 'bet' || state.phase === 'challenge')) {
+        const c = state.challenge;
+        const total = state.phase === 'bet' ? 15000 : c && c.step === 'play' ? c.duration || 60000 : 20000;
+        const ratio = rem == null ? 1 : Math.min(1, rem / total);
         timer.querySelector('.bar').setAttribute('stroke-dashoffset', String(276.5 * (1 - ratio)));
         timer.querySelector('span').textContent = rem == null ? '' : Math.ceil(rem / 1000);
       }
