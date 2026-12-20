@@ -471,3 +471,7 @@ body.shaking #stage { animation: screenshake .5s linear 2; }
 .award em { display: block; font-style: normal; font-size: 1.25rem; opacity: .85; }
 @keyframes awardIn { from { opacity: 0; transform: translateY(1.5rem) scale(.9); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .award { animation: none; opacity: 1; } }
+
+/* QR code de la page animateur, dans la salle d'attente */
+.admin-row { margin-top: .2rem; padding-top: 1rem; border-top: 1px solid var(--line); align-self: stretch; justify-content: center; }
+.admin-row .qr { width: 7.5rem; height: 7.5rem; }

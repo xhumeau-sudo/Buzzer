@@ -495,6 +495,8 @@
           <h2>${state.wifi ? '2. Puis rejoindre la partie' : 'Rejoindre la partie'}</h2>
           <div class="qr main"><img alt="QR code pour rejoindre" src="${qrSrc(joinUrl)}"></div>
           <div class="join-url">${esc(location.host)}/j</div>
+          <div class="wifi-row admin-row"><div class="qr"><img alt="QR code de la page animateur" src="${qrSrc(location.origin + '/admin')}"></div>
+            <div><b>🎤 Animateur</b><span>${esc(location.host)}/admin</span></div></div>
         </div>
         <div class="lobby-main">
           <h1 class="lobby-title brand">Le grand quiz</h1>
