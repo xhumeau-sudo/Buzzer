@@ -31,8 +31,7 @@ Points : de 500 à 1 000 selon la rapidité. En équipes, le score est la moyenn
 3. Container Manager → Projet → Créer → choisir le dossier → Construire et démarrer.
 4. Ouvrir `http://ADRESSE-DU-NAS:18110/tv` sur le PC relié à la télé.
 
-Les téléphones doivent être sur le même Wi-Fi que le NAS (un QR code Wi-Fi pour les invités
-se règle dans la page animateur), ou passer par un proxy inversé HTTPS de DSM
+Les téléphones doivent être sur le même Wi-Fi que le NAS, ou passer par un proxy inversé HTTPS de DSM
 (penser à activer WebSocket dans les en-têtes personnalisés).
 
 ## Ton contenu (dossier `data/`)

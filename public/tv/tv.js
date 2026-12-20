@@ -239,7 +239,7 @@
     const q = s.question;
     return JSON.stringify([
       s.phase, s.round && s.round.index, s.round && s.round.question, q && q.id,
-      s.phase === 'lobby' ? [s.ranking.players.map((p) => [p.id, p.name, p.avatar, p.level, p.team, p.connected]), s.mode, s.teams, s.rounds, s.wifi] : null,
+      s.phase === 'lobby' ? [s.ranking.players.map((p) => [p.id, p.name, p.avatar, p.level, p.team, p.connected]), s.mode, s.teams, s.rounds] : null,
       q ? [q.answered, q.buzz, q.jokers] : null,
       s.phase === 'bet' ? s.betting : null,
       s.announce,
@@ -486,16 +486,13 @@
     } else {
       list = players.length ? `<div class="players-grid ${players.length > 24 ? 'many' : ''}">${players.map(chip).join('')}</div>` : '<div class="empty-hint">Scannez le QR code pour rejoindre la partie 📱</div>';
     }
-    const wifi = state.wifi ? `<div class="wifi-row"><div class="qr"><img alt="" src="${qrSrc(state.wifi.qr)}"></div>
-      <div><b>1. D’abord le Wi-Fi</b><span>${esc(state.wifi.ssid)}</span></div></div>` : '';
     el.innerHTML = `${topbar(`<span class="pill">${n} joueur${n > 1 ? 's' : ''}</span>`)}
       <div class="lobby">
-        <div class="join-card ${state.wifi ? 'with-wifi' : ''}">
-          ${wifi}
-          <h2>${state.wifi ? '2. Puis rejoindre la partie' : 'Rejoindre la partie'}</h2>
+        <div class="join-card">
+          <h2>Rejoindre la partie</h2>
           <div class="qr main"><img alt="QR code pour rejoindre" src="${qrSrc(joinUrl)}"></div>
           <div class="join-url">${esc(location.host)}/j</div>
-          <div class="wifi-row admin-row"><div class="qr"><img alt="QR code de la page animateur" src="${qrSrc(location.origin + '/admin')}"></div>
+          <div class="side-row admin-row"><div class="qr"><img alt="QR code de la page animateur" src="${qrSrc(location.origin + '/admin')}"></div>
             <div><b>🎤 Animateur</b><span>${esc(location.host)}/admin</span></div></div>
         </div>
         <div class="lobby-main">

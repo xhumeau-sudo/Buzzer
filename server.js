@@ -19,7 +19,7 @@ const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 
 for (const sub of ['', 'questions', 'images', 'blindtest', 'fonds', 'mystere']) fs.mkdirSync(path.join(DATA_DIR, sub), { recursive: true });
 
-// ---------- Réglages (code animateur, Wi-Fi invités) ----------
+// ---------- Réglages (code animateur) ----------
 function loadSettings() {
   let s = {};
   try { s = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { /* premier lancement */ }
@@ -28,7 +28,7 @@ function loadSettings() {
     s.pin = String(crypto.randomInt(1000, 10000));
     console.log(`[buzzer] Code animateur généré : ${s.pin} (modifiable dans la page animateur ou via ADMIN_PIN)`);
   }
-  s.wifi = s.wifi || { ssid: '', password: '', security: 'WPA' };
+  delete s.wifi; // l'ancien QR code Wi-Fi a été retiré : on n'en garde pas le mot de passe
   return s;
 }
 const settings = loadSettings();
@@ -196,15 +196,6 @@ app.get('/api/meta', (req, res) => {
   });
 });
 
-// Le Wi-Fi invités est public pour la télé (le QR code est affiché à tous de toute façon).
-function wifiPublic() {
-  const w = settings.wifi;
-  if (!w.ssid) return null;
-  const esc = (s) => String(s).replace(/([\\;,:"])/g, '\\$1');
-  const sec = w.security === 'nopass' ? 'nopass' : w.security || 'WPA';
-  return { ssid: w.ssid, qr: `WIFI:T:${sec};S:${esc(w.ssid)};P:${sec === 'nopass' ? '' : esc(w.password)};;` };
-}
-
 // ---------- Temps réel ----------
 const server = http.createServer(app);
 const io = new Server(server, { serveClient: false, pingInterval: 10000, pingTimeout: 8000 });
@@ -231,10 +222,8 @@ function checkPin(socket, pin) {
 
 function broadcast() {
   const tv = game.tvView();
-  tv.wifi = wifiPublic();
   io.to('tv').emit('state', tv);
   const admin = game.adminView();
-  admin.wifi = { ...settings.wifi };
   admin.backgrounds = content.loadBackgrounds(DATA_DIR);
   admin.deezer = { online: deezer.online, tracks: deezerTracks.length };
   admin.flagged = flaggedList();
@@ -327,11 +316,6 @@ const ADMIN_ACTIONS = {
   },
   kick: (d) => game.kick(d.id),
   reload: () => { reloadContent(); resolveDeezer(); scheduleBroadcast(); },
-  wifi: (d) => {
-    settings.wifi = { ssid: String(d.ssid || '').slice(0, 64), password: String(d.password || '').slice(0, 64), security: ['WPA', 'WEP', 'nopass'].includes(d.security) ? d.security : 'WPA' };
-    saveSettings();
-    scheduleBroadcast();
-  },
   pin: (d) => {
     const p = String(d.pin || '');
     if (!/^\d{4,8}$/.test(p)) throw new Error('Le code doit faire 4 à 8 chiffres.');
@@ -347,8 +331,7 @@ io.on('connection', (socket) => {
     socket.data.role = 'tv';
     socket.join('tv');
     const tv = game.tvView();
-    tv.wifi = wifiPublic();
-    socket.emit('state', tv);
+      socket.emit('state', tv);
     socket.on('drawSync', (_, cb) => { if (typeof cb === 'function') cb(game.challenge && drawing.id === game.challenge.id ? { id: drawing.id, ops: drawing.ops } : { id: null, ops: [] }); });
     // Commandes clavier de la télé (télécommande du PC) : code animateur requis.
     socket.on('host', ({ pin, action } = {}, cb) => {
