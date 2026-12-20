@@ -105,3 +105,6 @@ section { display: flex; flex-direction: column; gap: 12px; }
 .msg-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
 .powers-row { grid-template-columns: auto 1fr auto !important; margin-top: 6px; }
 textarea { min-height: 0; resize: vertical; line-height: 1.35; font: inherit; }
+.powers-row.two { grid-template-columns: 1fr 1fr !important; }
+.check.master { border: 2px solid var(--gold, #f5c24c); border-radius: 12px; padding: 10px; }
+.stack.dimmed { opacity: .45; }

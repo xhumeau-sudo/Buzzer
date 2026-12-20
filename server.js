@@ -274,6 +274,8 @@ const ADMIN_ACTIONS = {
   scoreAll: (d) => game.scoreAll(d.delta),
   gold: () => ({ gold: game.declareGold() }),
   giveJoker: (d) => game.giveJoker(d.id, d.kind),
+  gift: (d) => game.giveGift(d.id),
+  shortTime: (d) => ({ short: game.shortTime(d.id) }),
   freeze: (d) => ({ freeze: game.freeze(d.id) }),
   cancelQuestion: () => game.cancelQuestion(),
   surprise: () => game.surpriseBuzzer(3),
@@ -375,6 +377,7 @@ io.on('connection', (socket) => {
   }));
   socket.on('bluff', ({ text } = {}, cb) => reply(cb, () => game.bluffWrite(socket.data.playerId, text)));
   socket.on('family', ({ text } = {}, cb) => reply(cb, () => game.familyAnswer(socket.data.playerId, text)));
+  socket.on('gift', ({ choice } = {}, cb) => reply(cb, () => game.giftChoose(socket.data.playerId, choice === 'open' ? 'open' : 'keep')));
   socket.on('challengeAccept', (_, cb) => reply(cb, () => game.acceptChallenge(socket.data.playerId)));
   socket.on('challengeMode', ({ mode } = {}, cb) => reply(cb, () => game.chooseChallengeMode(socket.data.playerId, mode)));
   socket.on('challengeBuzz', (_, cb) => { const r = game.challengeBuzz(socket.data.playerId); if (typeof cb === 'function') cb(r); });

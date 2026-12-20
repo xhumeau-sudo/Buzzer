@@ -188,3 +188,21 @@ html[data-bg] .q-text, html[data-bg] h1:not(.brand), html[data-bg] h2 { text-sha
 .bomb-alert { background: #e5484d; color: #fff; font-weight: 900; text-align: center; border-radius: 14px; padding: 10px; animation: shine 0.8s ease-in-out infinite; }
 .bomb-shake { display: inline-block; animation: shake .25s linear infinite; }
 @keyframes shake { 25% { transform: rotate(-8deg); } 75% { transform: rotate(8deg); } }
+
+/* Cadeau surprise */
+.gift-overlay { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 16px; background: #000c; animation: fadein .3s ease both; }
+.gift-card { width: 100%; max-width: 420px; background: var(--card); border: 3px solid #f5c24c; border-radius: 24px; padding: 22px 18px; text-align: center; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 0 40px #f5c24c55; }
+.gift-card h1 { margin: 0; font-size: 26px; }
+.gift-card p { margin: 0; color: var(--muted); font-size: 17px; line-height: 1.35; }
+.gift-card p b { color: var(--text); }
+.gift-card small { color: var(--muted); }
+.gift-emoji { font-size: 80px; animation: giftwiggle .5s ease-in-out infinite alternate; }
+.gift-emoji.open { animation: pop .5s cubic-bezier(.2, 1.6, .4, 1); }
+@keyframes giftwiggle { from { transform: rotate(-8deg) scale(1); } to { transform: rotate(8deg) scale(1.08); } }
+.gift-btns { display: grid; gap: 10px; }
+.btn.green { background: #16a34a; color: #fff; }
+.btn.purple { background: linear-gradient(90deg, #6d28d9, #db2777); color: #fff; }
+.fx-tags { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-bottom: 6px; }
+.tag.warn { border-color: #ff5a5f; color: #ffb4b6; }
+@keyframes fadein { from { opacity: 0; } }
+@keyframes pop { from { transform: scale(.5); opacity: 0; } }

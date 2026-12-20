@@ -53,6 +53,44 @@
     joined = true;
     if (prev && prev.phase !== s.phase && s.phase === 'question') Buzzer.vibrate(60);
     render();
+    syncGift();
+  });
+
+  // ---------- Cadeau surprise : garder l'offre ou ouvrir la boîte mystère ----------
+  let giftShown = null;
+  let giftTick = null;
+  function syncGift() {
+    const g = state && state.me && state.me.gift;
+    let box = $('#giftBox');
+    if (!g) { if (box && !box.classList.contains('result')) box.remove(); giftShown = null; clearInterval(giftTick); return; }
+    if (giftShown === g.id && box) return;
+    giftShown = g.id;
+    if (!box) { box = document.createElement('div'); box.id = 'giftBox'; box.className = 'gift-overlay'; document.body.appendChild(box); }
+    box.innerHTML = `<div class="gift-card">
+      <div class="gift-emoji emoji">🎁</div>
+      <h1>Cadeau surprise !</h1>
+      <p>Tu gagnes <b>+${fmt(g.offer)} pts</b>… ou tu tentes la <b>boîte mystère</b> ? Elle peut rapporter gros… ou te coûter cher !</p>
+      <div class="gift-btns"><button type="button" class="btn big green" data-gift="keep">💰 Je garde ${fmt(g.offer)} pts</button>
+      <button type="button" class="btn big purple" data-gift="open">❓ J’ouvre la boîte</button></div>
+      <small id="giftLeft"></small></div>`;
+    Buzzer.vibrate([80, 60, 80]);
+    clearInterval(giftTick);
+    const upd = () => { const el = $('#giftLeft'); if (el) el.textContent = `Sans réponse, tu gardes les ${fmt(g.offer)} pts dans ${Math.max(0, Math.ceil((g.until - Buzzer.now()) / 1000))} s`; };
+    upd(); giftTick = setInterval(upd, 500);
+  }
+  document.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-gift]');
+    if (!b) return;
+    document.querySelectorAll('[data-gift]').forEach((x) => { x.disabled = true; });
+    const r = await Buzzer.emit(socket, 'gift', { choice: b.dataset.gift });
+    if (!r.ok) { Buzzer.toast(r.error || 'Trop tard'); return; }
+    const box = $('#giftBox');
+    if (box && r.text) {
+      box.classList.add('result');
+      clearInterval(giftTick);
+      box.innerHTML = `<div class="gift-card"><div class="gift-emoji emoji open">🎉</div><h1>${esc(r.text)}</h1>${r.detail ? `<p>${esc(r.detail)}</p>` : ''}<small>Regarde la télé !</small></div>`;
+      setTimeout(() => box.remove(), 4000);
+    } else if (box) box.remove();
   });
 
   socket.on('kicked', () => {
@@ -164,7 +202,7 @@
     const q = s.question;
     const drawing = s.phase === 'challenge' && s.challenge && s.challenge.mine && s.challenge.mode === 'draw' && s.challenge.step === 'play';
     const key = JSON.stringify([s.phase, s.round && s.round.index, q && q.id, q && q.myAnswer, q && q.buzz && [q.buzz.current, q.buzz.excludedMe], s.me.level, s.me.team, s.mode, drawing ? 0 : s.paused, s.phase === 'scores' || s.phase === 'final' || s.phase === 'bet' ? [s.me.rank, s.me.score] : 0,
-      s.me.jokers, s.me.armedDouble, s.me.betShare, q && [q.removed, q.stealing, q.frozenMe, q.cancelled], s.bonuses, s.announce, s.challengeOffer, q && q.special && [q.special.step, q.special.myFake, q.special.myVote, q.special.holder, q.special.sub && q.special.sub.id, q.special.exploded], s.collect && s.collect.myAnswer,
+      s.me.jokers, s.me.armedDouble, s.me.betShare, q && [q.removed, q.stealing, q.frozenMe, q.cancelled, q.shortMe, q.boostMe], s.bonuses, s.announce, s.challengeOffer, q && q.special && [q.special.step, q.special.myFake, q.special.myVote, q.special.holder, q.special.sub && q.special.sub.id, q.special.exploded], s.collect && s.collect.myAnswer,
       s.challenge && [s.challenge.id, s.challenge.step, s.challenge.mode, s.challenge.result, s.challenge.mine && s.challenge.mode === 'draw' && s.challenge.step === 'play' ? 0 : [s.challenge.buzz, s.paused]]]);
     // Le dessinateur garde sa feuille : on ne met à jour que la ligne d'état.
     if (s.phase === 'challenge' && s.challenge && s.challenge.mine && s.challenge.mode === 'draw' && s.challenge.step === 'play' && $('#pad')) {
@@ -343,7 +381,8 @@
       return undefined;
     }
     const answered = q.myAnswer !== null;
-    app.innerHTML = `${head()}
+    const fx = `${q.shortMe ? '<span class="tag warn">⏳ Chrono réduit de 30 %</span>' : ''}${q.boostMe ? '<span class="tag">⚡ Cette question compte double pour toi</span>' : ''}`;
+    app.innerHTML = `${head()}${fx ? `<div class="fx-tags">${fx}</div>` : ''}
       <p class="q-text">${esc(q.text)}</p>
       ${choicesHtml(q, answered ? 'locked' : '')}
       <div class="status" id="status">${answered ? '✅ Réponse enregistrée' : state.paused ? '⏸ Pause' : ''}</div>
@@ -361,6 +400,7 @@
         const st = $('#status');
         if (r && r.ok) { if (st) st.textContent = '✅ Réponse enregistrée'; }
         else if (r && r.reason === 'already') { if (st) st.textContent = '✅ Réponse déjà enregistrée'; }
+        else if (r && r.reason === 'late') { if (st) st.textContent = '⏳ Trop tard : ton chrono était réduit'; }
         else if (state.phase === 'question' && state.question && state.question.id === q.id && state.question.myAnswer === null) {
           // Échec réseau : on laisse rejouer.
           $('#choices').classList.remove('locked');

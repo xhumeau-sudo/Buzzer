@@ -442,3 +442,4 @@ body.shaking #stage { animation: screenshake .5s linear 2; }
 .rs-skip { position: absolute; right: 0; bottom: 0; font: inherit; font-size: 2rem; font-weight: 800; color: #fff; background: #ffffff1a; border: 2px solid #ffffff55; border-radius: 99rem; padding: .8rem 2rem; cursor: pointer; }
 .rs-skip:hover { background: #ffffff33; }
 .rs-hint { position: absolute; left: 0; bottom: .6rem; font-size: 1.5rem; color: var(--muted); }
+.fx.suspense .fx-emoji { animation: fxslam .5s cubic-bezier(.2, 1.8, .4, 1) both, shake .12s linear .5s infinite; }

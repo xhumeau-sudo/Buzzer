@@ -48,7 +48,7 @@ const BUZZ_DELAYS = { enfant: 0, ado: 2, adulte: 4 };
 // Difficulté par niveau : 1 facile, 2 moyen, 3 difficile, 'mix' mélangé, 'prog' de plus en plus dur.
 const DIFFICULTY_MODES = [1, 2, 3, 'mix', 'prog'];
 const DIFFICULTY_POINTS = { 1: 1, 2: 1.5, 3: 2 };
-const ANSWER_TIMES = [10, 15, 20, 30];
+const ANSWER_TIMES = [5, 8, 10, 15, 20, 25, 30, 45, 60];
 const THEMES = ['soiree', 'pro', 'funky', 'noel', 'amis', 'girly'];
 const EXTRA_TIME = { blindtest: 5, buzzer: 10 };
 
@@ -63,9 +63,29 @@ const BONUSES = {
   steal: { label: 'Joker vol', icon: '🦹', hint: 'Réponse juste : vole 200 pts au joueur juste devant' },
   remontada: { label: 'Remontada', icon: '🚀', hint: 'À mi-partie, les 3 derniers reçoivent un joker' },
   bet: { label: 'Pari final', icon: '🎲', hint: 'Avant la dernière question, chacun mise jusqu’à la moitié de ses points' },
+  gift: { label: 'Cadeau surprise', icon: '🎁', hint: 'Une fois par manche, un joueur qui a bien répondu gagne +500 pts… ou tente la boîte mystère' },
   challenge: { label: 'Défi « Dessine ou mime »', icon: '🎨', hint: 'Un bonus gagné (série, question en or) peut être misé sur un défi : doublé si on devine, perdu sinon' },
 };
 const JOKERS = ['double', 'fifty', 'steal'];
+// Cadeau surprise : on garde l'offre sûre, ou on ouvre la boîte mystère (jamais d'échange de score).
+const GIFT_OFFER = 500;
+const GIFT_DECIDE_MS = 20000;
+const SHORT_TIME = 0.7; // chrono réduit de 30 %
+const SHORT_COUNT = 3; // pendant 3 questions
+const MYSTERY = [
+  { key: 'jackpot', w: 2, icon: '💰', text: 'Jackpot : +1 000 pts !' },
+  { key: 'plus300', w: 3, icon: '🪙', text: '+300 pts' },
+  { key: 'minus500', w: 2, icon: '💀', text: 'Aïe : −500 pts' },
+  { key: 'giveAll', w: 2, icon: '🎅', text: 'Tu offres 100 pts à chaque joueur' },
+  { key: 'takeAll', w: 2, icon: '🤑', text: 'Tout le monde te donne 100 pts' },
+  { key: 'party', w: 2, icon: '🎉', text: 'Fête ! Tout le monde gagne 200 pts' },
+  { key: 'joker', w: 2, icon: '🃏', text: 'Un joker en plus' },
+  { key: 'nothing', w: 2, icon: '🫥', text: 'Rien du tout… la boîte était vide' },
+  { key: 'robLeader', w: 2, icon: '🦹', text: 'Tu prends 300 pts au premier du classement' },
+  { key: 'charity', w: 1, icon: '🤝', text: 'Le dernier du classement gagne 500 pts' },
+  { key: 'boost', w: 2, icon: '⚡', text: 'Ta prochaine question compte double' },
+  { key: 'short', w: 2, icon: '⏳', text: 'Chrono réduit de 30 % pendant 3 questions' },
+];
 const DOUBLE_PENALTY = 300;
 const STEAL_POINTS = 200;
 const MAX_MULT = 4;
@@ -137,12 +157,19 @@ class Game {
     this.challengeTime = 60; // secondes pour faire deviner au défi « Dessine ou mime »
     this.familyPrompts = FAMILY_PROMPTS.slice(); // questions de la manche famille, modifiables par l'animateur
     this.themesOff = new Set(); // thèmes de culture générale écartés par l'animateur
-    this.bonuses = Object.fromEntries(Object.keys(BONUSES).map((k) => [k, true]));
+    this.bonusConfig = Object.fromEntries(Object.keys(BONUSES).map((k) => [k, true]));
+    this.bonusesOn = true; // interrupteur général : partie avec ou sans bonus
     this.rounds = this.defaultRounds();
     this.used = new Set();
     this.fx = []; // moments spéciaux à animer sur la télé (jokers, pouvoirs de l'animateur…)
     this.fxSeq = 0;
     this.resetRun();
+  }
+
+  // Bonus en vigueur : tous coupés quand l'animateur joue « sans bonus » (la vidéo des règles reste à part).
+  get bonuses() {
+    if (this.bonusesOn) return this.bonusConfig;
+    return Object.fromEntries(Object.keys(BONUSES).map((k) => [k, k === 'rules' ? this.bonusConfig.rules : false]));
   }
 
   // ---------- Abonnements ----------
@@ -192,7 +219,7 @@ class Game {
     return r;
   }
 
-  setConfig({ mode, teamCount, teamNames, rounds, autoAdvance, choiceCounts, buzzDelays, themesOff, difficulty, answerTime, bonuses, challengeTime, familyPrompts } = {}) {
+  setConfig({ mode, teamCount, teamNames, rounds, autoAdvance, choiceCounts, buzzDelays, themesOff, difficulty, answerTime, bonuses, bonusesOn, challengeTime, familyPrompts } = {}) {
     if (this.phase !== 'lobby' && this.phase !== 'final') throw new Error('La configuration se change avant de lancer la partie.');
     if (mode === 'solo' || mode === 'equipes') this.mode = mode;
     if (Number.isInteger(teamCount) && teamCount >= 2 && teamCount <= 4) {
@@ -219,7 +246,8 @@ class Game {
       const list = familyPrompts.map((t) => String(t || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 80)).filter(Boolean).slice(0, 30);
       this.familyPrompts = list.length ? list : FAMILY_PROMPTS.slice();
     }
-    if (bonuses && typeof bonuses === 'object') for (const k of Object.keys(BONUSES)) if (typeof bonuses[k] === 'boolean') this.bonuses[k] = bonuses[k];
+    if (bonuses && typeof bonuses === 'object') for (const k of Object.keys(BONUSES)) if (typeof bonuses[k] === 'boolean') this.bonusConfig[k] = bonuses[k];
+    if (typeof bonusesOn === 'boolean') this.bonusesOn = bonusesOn;
     if (Array.isArray(themesOff)) {
       const all = this.themes();
       const off = themesOff.filter((t) => all.includes(t));
@@ -338,6 +366,85 @@ class Game {
     p.jokers = Object.fromEntries(JOKERS.map((j) => [j, 1]));
     p.armedDouble = false;
     p.bet = 0;
+    p.gift = null;
+    p.shortLeft = 0;
+    p.boostNext = false;
+  }
+
+  // ---------- Cadeau surprise ----------
+  giveGift(playerId) {
+    const p = this.players.get(playerId);
+    if (!p) throw new Error('Joueur introuvable.');
+    if (this.phase === 'lobby' || this.phase === 'final') throw new Error('Pas de partie en cours.');
+    if (p.gift) throw new Error(`${p.name} a déjà un cadeau à ouvrir.`);
+    const gift = { id: uid(6), offer: GIFT_OFFER, until: this.now() + GIFT_DECIDE_MS };
+    p.gift = gift;
+    // Sans réponse, on garde l'offre sûre.
+    this.timers.setTimeout(() => { if (p.gift === gift) this.giftChoose(playerId, 'keep'); }, GIFT_DECIDE_MS);
+    this.pushFx('gift', { playerId, offer: GIFT_OFFER });
+    this.changed('gift');
+  }
+
+  giftChoose(playerId, choice) {
+    const p = this.players.get(playerId);
+    if (!p || !p.gift) throw new Error('Pas de cadeau à ouvrir.');
+    const gift = p.gift;
+    p.gift = null;
+    if (choice !== 'open') {
+      p.score += gift.offer;
+      this.pushFx('giftKeep', { playerId, offer: gift.offer });
+      this.changed('gift');
+      return { kept: gift.offer };
+    }
+    const total = MYSTERY.reduce((t, m) => t + m.w, 0);
+    let r = this.rnd() * total;
+    const m = MYSTERY.find((x) => (r -= x.w) < 0) || MYSTERY[0];
+    const others = this.activePlayers().filter((x) => x.id !== p.id);
+    let detail = '';
+    switch (m.key) {
+      case 'jackpot': p.score += 1000; break;
+      case 'plus300': p.score += 300; break;
+      case 'minus500': p.score = Math.max(0, p.score - 500); break;
+      case 'giveAll': for (const o of others) { const g = Math.min(100, p.score); p.score -= g; o.score += g; } break;
+      case 'takeAll': for (const o of others) { const g = Math.min(100, o.score); o.score -= g; p.score += g; } break;
+      case 'party': for (const o of this.activePlayers()) o.score += 200; break;
+      case 'joker': {
+        const kind = JOKERS.find((j) => this.bonuses[j] && !p.jokers[j]) || JOKERS.find((j) => this.bonuses[j]) || 'fifty';
+        p.jokers[kind] = (p.jokers[kind] || 0) + 1;
+        detail = { double: '💰 Double mise', fifty: '✂️ 50/50', steal: '🦹 Vol' }[kind];
+        break;
+      }
+      case 'robLeader': {
+        const top = this.activePlayers().slice().sort((a, b) => b.score - a.score)[0];
+        if (top && top.id !== p.id) { const g = Math.min(300, top.score); top.score -= g; p.score += g; detail = `à ${top.name}`; } else { p.score += 300; detail = 'Tu étais déjà premier : +300 pts'; }
+        break;
+      }
+      case 'charity': {
+        const last = this.activePlayers().slice().sort((a, b) => a.score - b.score)[0];
+        if (last) { last.score += 500; detail = `${last.name} en profite`; }
+        break;
+      }
+      case 'boost': p.boostNext = true; break;
+      case 'short': p.shortLeft = SHORT_COUNT; break;
+      default: break;
+    }
+    this.pushFx('giftOpen', { playerId, outcome: m.key, icon: m.icon, text: m.text, detail });
+    this.changed('gift');
+    return { outcome: m.key, text: m.text, detail };
+  }
+
+  shortTime(playerId) {
+    const p = this.players.get(playerId);
+    if (!p) throw new Error('Joueur introuvable.');
+    p.shortLeft = p.shortLeft ? 0 : SHORT_COUNT;
+    if (p.shortLeft) this.pushFx('short', { playerId });
+    this.changed('players');
+    return p.shortLeft ? 'on' : 'off';
+  }
+
+  // Durée de réponse d'un joueur sur une question (réduite s'il a le chrono raccourci).
+  myDuration(q, playerId) {
+    return q.short && q.short.has(playerId) ? Math.round(q.duration * SHORT_TIME) : q.duration;
   }
 
   // ---------- Manche Bluff ----------
@@ -922,7 +1029,7 @@ class Game {
   // Multiplicateur commun d'une question (or, finale) pour un joueur (double mise).
   multiplier(q, playerId) {
     // Les effets se cumulent, mais sans dépasser ×4 pour ne pas tout jouer sur une question.
-    return Math.min(MAX_MULT, (q.gold ? 2 : 1) * (q.finale ? 3 : 1) * (q.doubles.has(playerId) ? 2 : 1));
+    return Math.min(MAX_MULT, (q.gold ? 2 : 1) * (q.finale ? 3 : 1) * (q.doubles.has(playerId) ? 2 : 1) * (q.boosts && q.boosts.has(playerId) ? 2 : 1));
   }
 
   // ---------- Déroulement ----------
@@ -976,6 +1083,8 @@ class Game {
       const idx = shuffle(Array.from({ length: round.count }, (_, i) => i), this.rnd).slice(0, n);
       idx.forEach((i) => this.goldIdx.add(i));
     }
+    this.giftDone = false;
+    this.giftAt = Math.floor(this.rnd() * Math.max(1, round.count - 1));
     this.family = null; // réponses de la manche famille, collectées au début de la manche
     this.remontada();
     this.setPhase('intro', INTRO_MS + (this.announce || this.isFinaleRound() ? 2500 : 0));
@@ -1062,6 +1171,15 @@ class Game {
     if (q.type !== 'buzzer' && q.type !== 'bombe') {
       for (const p of this.players.values()) if (p.armedDouble) { p.armedDouble = false; q.doubles.add(p.id); }
     }
+    // Effets de la boîte mystère : question qui compte double, chrono réduit.
+    q.boosts = new Set();
+    q.short = new Set();
+    if (!['buzzer', 'bombe', 'bluff'].includes(q.type)) {
+      for (const p of this.players.values()) {
+        if (p.boostNext) { p.boostNext = false; q.boosts.add(p.id); }
+        if (p.shortLeft > 0) { p.shortLeft--; q.short.add(p.id); }
+      }
+    }
     this.current = q;
     let ms = (this.answerTime + (EXTRA_TIME[round.type] || 0)) * 1000;
     if (q.type === 'bluff') ms = BLUFF_WRITE_MS;
@@ -1070,6 +1188,15 @@ class Game {
     q.startedAt = this.now();
     q.duration = this.phaseEndsAt - q.startedAt;
     if (q.type === 'bombe') q.subStartedAt = q.startedAt;
+  }
+
+  // Une fois par manche (à partir d'une question tirée au sort), un joueur qui a bien répondu reçoit un cadeau.
+  maybeGift(q) {
+    if (!this.bonuses.gift || this.giftDone || this.questionIndex < this.giftAt) return;
+    const good = Object.entries(q.answers).filter(([id, a]) => a.correct && this.players.get(id) && !this.players.get(id).gift).map(([id]) => id);
+    if (!good.length) return;
+    this.giftDone = true;
+    this.giveGift(good[Math.floor(this.rnd() * good.length)]);
   }
 
   closeQuestion() {
@@ -1081,6 +1208,7 @@ class Game {
       this.bluffScore(q);
     }
     this.settle(q);
+    this.maybeGift(q);
     // Les joueurs qui n'ont pas répondu ne gagnent rien.
     this.history.push({ round: this.roundIndex, index: this.questionIndex, type: q.type });
     // Un peu plus de temps quand il y a une anecdote à lire.
@@ -1278,10 +1406,12 @@ class Game {
     if (!Number.isInteger(choice) || choice < 0 || choice >= v.choices.length) return { ok: false, reason: 'invalid' };
     if (q.fifty[playerId] && q.fifty[playerId].includes(choice)) return { ok: false, reason: 'invalid' };
     const elapsed = Math.max(0, this.now() - q.startedAt);
-    const remaining = Math.max(0, q.duration - elapsed);
+    const dur = this.myDuration(q, playerId);
+    if (elapsed > dur + 300) return { ok: false, reason: 'late' };
+    const remaining = Math.max(0, dur - elapsed);
     const correct = choice === v.correct;
     // Une question plus difficile rapporte plus.
-    const base = correct ? (POINTS_BASE + POINTS_SPEED * (remaining / q.duration)) * (DIFFICULTY_POINTS[v.difficulty] || 1) : 0;
+    const base = correct ? (POINTS_BASE + POINTS_SPEED * (remaining / dur)) * (DIFFICULTY_POINTS[v.difficulty] || 1) : 0;
     const points = Math.round(base * this.multiplier(q, playerId));
     q.answers[playerId] = { choice, correct, points, base, ms: elapsed, level: p.level };
     p.score += points;
@@ -1655,6 +1785,8 @@ class Game {
         events: reveal ? q.events || [] : [],
         cancelled: !!q.cancelled,
         frozenMe: q.frozen.has(id),
+        shortMe: !!(q.short && q.short.has(id)),
+        boostMe: !!(q.boosts && q.boosts.has(id)),
         special: this.specialView(q, id),
       };
       if (q.buzz) {
@@ -1674,7 +1806,7 @@ class Game {
       theme: this.theme,
       background: this.background,
       mode: this.mode,
-      me: { id: p.id, name: p.name, avatar: p.avatar, level: p.level, team: p.team, score: p.score, rank: me ? me.rank : null, of: ranking.players.length, streak: p.streak || 0, jokers: { ...p.jokers }, armedDouble: !!p.armedDouble, bet: p.bet || 0, betShare: p.betShare || 0 },
+      me: { id: p.id, name: p.name, avatar: p.avatar, level: p.level, team: p.team, score: p.score, rank: me ? me.rank : null, of: ranking.players.length, streak: p.streak || 0, jokers: { ...p.jokers }, armedDouble: !!p.armedDouble, bet: p.bet || 0, betShare: p.betShare || 0, gift: p.gift ? { id: p.gift.id, offer: p.gift.offer, until: p.gift.until } : null, shortLeft: p.shortLeft || 0, boostNext: !!p.boostNext },
       bonuses: { ...this.bonuses },
       announce: this.phase === 'intro' ? this.announce : null,
       finaleRound: this.isFinaleRound(),
@@ -1687,6 +1819,18 @@ class Game {
       round: this.roundInfo(),
       question,
       ...this.timing(),
+      ...this.myTiming(q, id),
+    };
+  }
+
+  // Chrono raccourci : le téléphone du joueur affiche une fin plus tôt.
+  myTiming(q, id) {
+    if (!q || this.phase !== 'question' || !q.short || !q.short.has(id)) return {};
+    const cut = q.duration - this.myDuration(q, id);
+    return {
+      phaseEndsAt: this.phaseEndsAt ? this.phaseEndsAt - cut : null,
+      pausedRemaining: this.pausedRemaining != null ? Math.max(0, this.pausedRemaining - cut) : null,
+      questionMs: this.myDuration(q, id),
     };
   }
 
@@ -1694,7 +1838,7 @@ class Game {
     const q = this.current;
     return {
       ...this.tvView(),
-      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, level: p.level, team: p.team, score: p.score, connected: p.connected, answered: !!(q && q.answers[p.id]), streak: p.streak || 0, jokers: { ...p.jokers }, armedDouble: !!p.armedDouble })),
+      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, level: p.level, team: p.team, score: p.score, connected: p.connected, answered: !!(q && q.answers[p.id]), streak: p.streak || 0, jokers: { ...p.jokers }, armedDouble: !!p.armedDouble, gift: !!p.gift, shortLeft: p.shortLeft || 0 })),
       availability: this.availability(),
       themes: this.themes(),
       counts: {
@@ -1712,6 +1856,8 @@ class Game {
       },
       roundTypes: ROUND_TYPES,
       bonusTypes: BONUSES,
+      bonusConfig: { ...this.bonusConfig },
+      bonusesOn: this.bonusesOn,
       challenge: this.challengeView('admin'),
       forceGold: this.forceGold,
       familyPrompts: this.familyPrompts,

@@ -685,4 +685,54 @@ test('vidéo des règles au lancement, passable, et animations des moments spéc
   assert.ok(fx[1].n > fx[0].n);
 });
 
+test('cadeau surprise : garder 500 pts, boîte mystère, chrono réduit 3 questions, interrupteur des bonus', () => {
+  const { game, clock } = make({ bonuses: ['gift'] });
+  const a = game.join({ name: 'Léa', level: 'adulte' });
+  const b = game.join({ name: 'Tom', level: 'adulte' });
+  game.start();
+  clock.advance(5000);
+  assert.strictEqual(game.phase, 'question');
+  game.giveGift(a.id);
+  assert.throws(() => game.giveGift(a.id), /déjà un cadeau/);
+  assert.strictEqual(game.playerView(a.id).me.gift.offer, 500);
+  const before = a.score;
+  game.giftChoose(a.id, 'keep');
+  assert.strictEqual(a.score, before + 500);
+  // Sans réponse, on garde l'offre au bout de 20 s.
+  game.giveGift(b.id);
+  const bScore = b.score;
+  clock.advance(20000);
+  assert.strictEqual(b.score, bScore + 500);
+  assert.strictEqual(b.gift, null);
+  // Boîte mystère : tirage « chrono réduit » (le dernier de la liste).
+  game.rnd = () => 0.999;
+  game.giveGift(a.id);
+  const r = game.giftChoose(a.id, 'open');
+  assert.strictEqual(r.outcome, 'short');
+  assert.strictEqual(a.shortLeft, 3);
+  assert.deepStrictEqual(game.tvView().fx.slice(-1)[0].kind, 'giftOpen');
+  // Les 3 questions suivantes : 30 % de temps en moins, puis retour à la normale.
+  let shortCount = 0;
+  for (let i = 0; i < 6 && game.phase !== 'final'; i++) {
+    while (game.phase !== 'question' && game.phase !== 'final') game.next();
+    if (game.phase === 'final') break;
+    const q = game.current;
+    if (q.short && q.short.has(a.id)) {
+      shortCount++;
+      const v = game.playerView(a.id);
+      assert.ok(v.questionMs < q.duration);
+      clock.advance(Math.round(q.duration * 0.8));
+      assert.strictEqual(game.answer(a.id, 0).reason, 'late');
+    }
+    game.next();
+  }
+  assert.strictEqual(shortCount, 3);
+  // Interrupteur général : sans bonus, tout est coupé, et les choix reviennent quand on le rallume.
+  game.backToLobby();
+  game.setConfig({ bonusesOn: false });
+  assert.strictEqual(game.bonuses.gift, false);
+  game.setConfig({ bonusesOn: true });
+  assert.strictEqual(game.bonuses.gift, true);
+});
+
 console.log(`${count} tests réussis`);

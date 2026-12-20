@@ -62,7 +62,8 @@
       answerTime: s.answerTime,
       challengeTime: s.challengeTime,
       familyPrompts: (s.familyPrompts || []).slice(),
-      bonuses: { ...(s.bonuses || {}) },
+      bonuses: { ...(s.bonusConfig || s.bonuses || {}) },
+      bonusesOn: s.bonusesOn !== false,
     };
   }
 
@@ -211,6 +212,8 @@
     else if (type === 'gold') act('gold', {}).then((ok) => ok && Buzzer.toast('⭐ Question en or !'));
     else if (type === 'freeze') act('freeze', { id: b.dataset.id }).then((ok) => ok && Buzzer.toast('❄️ C’est noté'));
     else if (type === 'challenge') act('challenge', { id: b.dataset.id });
+    else if (type === 'gift') act('gift', { id: b.dataset.id }).then((ok) => ok && Buzzer.toast('🎁 Cadeau envoyé'));
+    else if (type === 'shortTime') act('shortTime', { id: b.dataset.id });
     else if (type === 'player') act('player', { id: b.dataset.id, scoreDelta: Number(b.dataset.delta) });
     else if (type === 'kick') act('kick', { id: b.dataset.id });
     else if (type === 'flag') act('flag', {}).then((ok) => ok && Buzzer.toast('Question signalée : elle ne sera plus posée'));
@@ -298,6 +301,10 @@
           <button class="btn ghost sm" data-act="freeze" data-id="${p.id}">${frozenState(p.id)}</button>
           <select data-give="${p.id}" aria-label="Offrir un joker à ${esc(p.name)}"><option value="">🎁 Offrir un joker…</option><option value="double">💰 Double mise</option><option value="fifty">✂️ 50/50</option><option value="steal">🦹 Vol</option></select>
           <button class="btn ghost sm" data-act="challenge" data-id="${p.id}" data-confirm="Lancer un défi « Dessine ou mime » pour ${esc(p.name)} maintenant ?">🎨 Défi</button>
+        </div>
+        <div class="tools powers-row two">
+          <button class="btn ghost sm" data-act="gift" data-id="${p.id}" ${p.gift ? 'disabled' : ''}>${p.gift ? '🎁 Cadeau en cours…' : '🎁 Cadeau surprise'}</button>
+          <button class="btn ghost sm" data-act="shortTime" data-id="${p.id}">${p.shortLeft ? `⏳ Chrono −30 % (${p.shortLeft}) · retirer` : '⏳ Chrono −30 % (3 questions)'}</button>
         </div>` : ''}
       </div>`).join('');
   }
@@ -374,12 +381,13 @@
         <h2 style="margin-top:8px">Difficulté des questions</h2>
         <div class="stack">${LEVEL_ORDER.map((lv) => `<label class="field inline"><span>${LEVELS[lv].icon} ${LEVELS[lv].plural}</span><select data-diff="${lv}">${DIFFS.map(([v, l]) => `<option value="${v}" ${String(d.difficulty[lv]) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`).join('')}</div>
         <p class="hint">Moyen rapporte ×1,5 et difficile ×2. En stock (facile / moyen / difficile) : ${LEVEL_ORDER.map((lv) => `${LEVELS[lv].icon} ${s.counts.difficulty[lv].join(' / ')}`).join(' · ')}. Si une difficulté est épuisée, le jeu prend la plus proche.</p>
-        <label class="field">Temps pour répondre<select id="answerTime">${[10, 15, 20, 30].map((n) => `<option value="${n}" ${n === d.answerTime ? 'selected' : ''}>${n} secondes</option>`).join('')}</select></label>
+        <label class="field">Temps pour répondre<select id="answerTime">${[5, 8, 10, 15, 20, 25, 30, 45, 60].map((n) => `<option value="${n}" ${n === d.answerTime ? 'selected' : ''}>${n} secondes</option>`).join('')}</select></label>
         <p class="hint">Le blind test a 5 s de plus, le buzzer 10 s de plus.</p>
 
         <h2 style="margin-top:8px">Bonus et jokers</h2>
+        <label class="check master"><input type="checkbox" id="bonusesOn" ${d.bonusesOn ? 'checked' : ''}> <span><b>✨ Jouer avec les bonus</b><br><small class="hint">Décoché : partie classique, sans aucun bonus ni joker (tes choix ci-dessous sont gardés pour la prochaine fois).</small></span></label>
         <p class="hint">Les jokers (double mise, 50/50, vol) : un de chaque par joueur et par partie, utilisés depuis le téléphone.</p>
-        <div class="stack">${Object.entries(s.bonusTypes || {}).map(([k, b]) => `<label class="check"><input type="checkbox" data-bonus="${k}" ${d.bonuses[k] ? 'checked' : ''}> <span><b>${b.icon} ${esc(b.label)}</b><br><small class="hint">${esc(b.hint)}</small></span></label>`).join('')}</div>
+        <div class="stack ${d.bonusesOn ? '' : 'dimmed'}">${Object.entries(s.bonusTypes || {}).map(([k, b]) => `<label class="check"><input type="checkbox" data-bonus="${k}" ${d.bonuses[k] ? 'checked' : ''}> <span><b>${b.icon} ${esc(b.label)}</b><br><small class="hint">${esc(b.hint)}</small></span></label>`).join('')}</div>
 
         <label class="field">Manche famille : les questions secrètes (une par ligne)<textarea id="famPrompts" rows="6">${esc(d.familyPrompts.join('\n'))}</textarea></label>
         <p class="hint">Chaque joueur en reçoit une au hasard et y répond en secret ; les autres devinent ensuite qui a répondu quoi.</p>
@@ -491,6 +499,7 @@
     else if (t.dataset.choices) { draft.choiceCounts[t.dataset.choices] = Number(t.value); t.blur(); touch(); }
     else if (t.dataset.delay) { draft.buzzDelays[t.dataset.delay] = Number(t.value); t.blur(); touch(); }
     else if (t.dataset.bonus) { draft.bonuses[t.dataset.bonus] = t.checked; t.blur(); touch(); }
+    else if (t.id === 'bonusesOn') { draft.bonusesOn = t.checked; t.blur(); touch(); }
   });
   setup.addEventListener('submit', async (e) => {
     e.preventDefault();

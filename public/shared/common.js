@@ -136,6 +136,7 @@
     join: () => B.beep(1200, 0.08, 'sine', 0.08),
     gold: () => [1319, 1568, 2093].forEach((f, i) => B.beep(f, 0.18, 'triangle', 0.15, i * 0.09)),
     fire: () => { B.beep(196, 0.5, 'sawtooth', 0.12); [392, 523, 659, 784].forEach((f, i) => B.beep(f, 0.16, 'square', 0.08, 0.1 + i * 0.08)); },
+    drumroll: () => { for (let i = 0; i < 16; i++) B.beep(140 + (i % 2) * 20, 0.06, 'triangle', 0.05 + i * 0.006, i * 0.11); },
     coins: () => [988, 1319, 988, 1319, 1568].forEach((f, i) => B.beep(f, 0.09, 'square', 0.06, i * 0.07)),
     whoosh: () => [300, 450, 650, 900].forEach((f, i) => B.beep(f, 0.08, 'sine', 0.06, i * 0.03)),
     sneak: () => [330, 311, 294, 277].forEach((f, i) => B.beep(f, 0.2, 'triangle', 0.12, i * 0.18)),

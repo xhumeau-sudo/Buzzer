@@ -134,7 +134,7 @@
     fxBusy = true;
     const ms = o.ms || 2600;
     const el = document.createElement('div');
-    el.className = `fx fx-${o.style || 'gold'}`;
+    el.className = `fx fx-${o.style || 'gold'} ${o.cls || ''}`;
     el.style.setProperty('--fxms', ms + 'ms');
     const bits = (o.bits || '✨').split(' ');
     let parts = '';
@@ -167,6 +167,13 @@
       case 'cancel': return { style: 'red', emoji: '🚫', title: 'Question annulée !', sub: 'Les points reviennent comme avant', bits: '🚫', sound: Buzzer.sfx.down, ms: 2000 };
       case 'surprise': return { style: 'red', emoji: '🚨', title: 'Manche buzzer surprise !', sub: 'Elle arrive juste après cette manche', bits: '🚨 🔔 ⚡', sound: Buzzer.sfx.alarm, shake: true };
       case 'challenge': return { style: 'purple', emoji: '🎨', avatar: f.avatar, title: `Défi de ${who} !`, sub: f.fromBonus ? `${who} mise ${fmt(f.stake)} pts : dessin ou mime ?` : 'Dessin ou mime ? À vous de deviner !', bits: '🎨 ✏️ 🎭', sound: Buzzer.sfx.fanfare, ms: 3000 };
+      case 'gift': return { style: 'gold', emoji: '🎁', avatar: f.avatar, title: `Cadeau surprise pour ${who} !`, sub: `+${fmt(f.offer)} pts… ou la boîte mystère ? À toi de choisir sur ton téléphone`, bits: '🎁 ✨ ❓', sound: Buzzer.sfx.gold, ms: 3200 };
+      case 'giftKeep': return { style: 'green', emoji: '💰', avatar: f.avatar, title: `${who} garde ses ${fmt(f.offer)} pts`, sub: 'La prudence paie !', bits: '🪙 💰', sound: Buzzer.sfx.coins, ms: 2200 };
+      case 'giftOpen': return [
+        { style: 'purple', emoji: '🎁', avatar: f.avatar, title: `${who} ouvre la boîte mystère…`, bits: '❓ ❔ ✨', sound: Buzzer.sfx.drumroll, ms: 2200, cls: 'suspense' },
+        { style: ['minus500', 'giveAll', 'short', 'nothing'].includes(f.outcome) ? 'red' : 'gold', emoji: f.icon || '🎉', avatar: f.avatar, title: f.text, sub: `Boîte mystère de ${who}${f.detail ? ' · ' + f.detail : ''}`, bits: ['minus500', 'short', 'nothing'].includes(f.outcome) ? '💀 😱' : '🎉 ✨ 🪙', sound: ['minus500', 'giveAll', 'short', 'nothing'].includes(f.outcome) ? Buzzer.sfx.down : Buzzer.sfx.fanfare, ms: 3000 },
+      ];
+      case 'short': return { style: 'red', emoji: '⏳', avatar: f.avatar, title: `Chrono réduit pour ${who} !`, sub: '30 % de temps en moins pendant 3 questions', bits: '⏳ ⌛', sound: Buzzer.sfx.down, ms: 2400 };
       default: return null;
     }
   }
@@ -179,7 +186,7 @@
     for (const f of list) {
       if (f.n <= fxSeen) continue;
       const o = fxFromServer(f);
-      if (o) splash(o);
+      if (Array.isArray(o)) o.forEach(splash); else if (o) splash(o);
     }
     fxSeen = Math.max(fxSeen, maxN);
     if (!prev) { if (s.phase === 'scores' && s.ranking.players[0]) lastLeader = s.ranking.players[0].id; return; }
@@ -524,7 +531,7 @@
     if (jk.length) {
       scenes.push(`<h1>Tes jokers 🃏</h1><div class="rs-cards">${jk.map(([, e, t, h], i) => `<div class="rs-card flip" style="--d:${i * 0.35}s"><div class="emoji">${e}</div><b>${t}</b><small>${h}</small></div>`).join('')}</div><p>Un de chaque pour toute la partie : ils sont sur ton téléphone.</p>`);
     }
-    const bo = [['gold', '⭐', 'Question en or', 'Elle vaut double'], ['streak', '🔥', 'Série en feu', '3 bonnes d’affilée : +100 · 5 : +250'], ['finale', '🏁', 'Manche finale', 'Tous les points triplés'], ['bet', '🎲', 'Pari final', 'Misez avant la dernière question'], ['remontada', '🚀', 'Remontada', 'Les 3 derniers reçoivent un joker à mi-partie']].filter(([k]) => b[k]);
+    const bo = [['gold', '⭐', 'Question en or', 'Elle vaut double'], ['streak', '🔥', 'Série en feu', '3 bonnes d’affilée : +100 · 5 : +250'], ['finale', '🏁', 'Manche finale', 'Tous les points triplés'], ['bet', '🎲', 'Pari final', 'Misez avant la dernière question'], ['remontada', '🚀', 'Remontada', 'Les 3 derniers reçoivent un joker à mi-partie'], ['gift', '🎁', 'Cadeau surprise', '+500 pts… ou la boîte mystère ?']].filter(([k]) => b[k]);
     if (bo.length) {
       scenes.push(`<h1>Les bonus à surveiller</h1><div class="rs-cards many">${bo.map(([, e, t, h], i) => `<div class="rs-card" style="--d:${i * 0.25}s"><div class="emoji">${e}</div><b>${t}</b><small>${h}</small></div>`).join('')}</div>`);
     }
