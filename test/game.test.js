@@ -660,4 +660,29 @@ test('manche photo mystère : la photo de l’animateur se joue au buzzer', () =
   assert.strictEqual(game.tvView().question.answerLabel, 'La passoire');
 });
 
+test('vidéo des règles au lancement, passable, et animations des moments spéciaux', () => {
+  const { game, clock } = make({ bonuses: ['rules', 'double', 'fifty'] });
+  const a = game.join({ name: 'Léa', level: 'enfant' });
+  game.join({ name: 'Tom', level: 'adulte' });
+  game.start();
+  assert.strictEqual(game.phase, 'rules');
+  game.next(); // « Passer »
+  assert.strictEqual(game.phase, 'intro');
+  const { game: g2, clock: c2 } = make({ bonuses: ['rules'] });
+  g2.join({ name: 'Zoé', level: 'ado' });
+  g2.start();
+  c2.advance(45000);
+  assert.strictEqual(g2.phase, 'intro');
+  // Les jokers et pouvoirs de l'animateur sont annoncés à la télé, avec le prénom.
+  game.useJoker(a.id, 'double');
+  clock.advance(5000);
+  assert.strictEqual(game.phase, 'question');
+  game.useJoker(a.id, 'fifty');
+  game.scoreAll(100);
+  const fx = game.tvView().fx;
+  assert.deepStrictEqual(fx.map((f) => f.kind), ['double', 'fifty', 'scoreAll']);
+  assert.strictEqual(fx[0].name, 'Léa');
+  assert.ok(fx[1].n > fx[0].n);
+});
+
 console.log(`${count} tests réussis`);

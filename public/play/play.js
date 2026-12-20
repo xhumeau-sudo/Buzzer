@@ -174,7 +174,7 @@
     if (key === renderedKey) return;
     renderedKey = key;
     cancelAnimationFrame(rafId);
-    ({ lobby: viewLobby, intro: viewIntro, bet: viewBet, collect: viewCollect, challenge: viewChallenge, question: viewQuestion, reveal: viewReveal, scores: viewScores, final: viewFinal }[s.phase] || viewLobby)();
+    ({ lobby: viewLobby, rules: viewRules, intro: viewIntro, bet: viewBet, collect: viewCollect, challenge: viewChallenge, question: viewQuestion, reveal: viewReveal, scores: viewScores, final: viewFinal }[s.phase] || viewLobby)();
   }
 
   // ---------- Jokers ----------
@@ -263,6 +263,15 @@
       <button class="btn ghost small" id="edit" type="button" style="max-width:260px">Modifier mon profil</button>
     </div>`;
     $('#edit').addEventListener('click', openProfile);
+  }
+
+  function viewRules() {
+    app.innerHTML = `<div class="center">
+      <div class="big emoji">🎬</div>
+      <h1>C’est parti !</h1>
+      <p class="sub">Regarde la télé : on te rappelle les règles du jeu.</p>
+      <p class="sub">Ton téléphone, c’est ta manette : les questions et tes jokers s’afficheront ici.</p>
+    </div>`;
   }
 
   function viewIntro() {

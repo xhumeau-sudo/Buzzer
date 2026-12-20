@@ -13,7 +13,7 @@
   let keys = { game: '', players: '', setup: '' };
   let playing = Buzzer.storage.get('hostPlays') === '1'; // l'animateur joue aussi : on masque les réponses
 
-  const PHASES = { lobby: 'Salle d’attente', intro: 'Annonce de la manche', bet: 'Pari final', collect: 'Réponses secrètes (famille)', challenge: 'Défi « Dessine ou mime »', question: 'Question en cours', reveal: 'Réponse affichée', scores: 'Classement', final: 'Podium final' };
+  const PHASES = { lobby: 'Salle d’attente', rules: 'Vidéo des règles', intro: 'Annonce de la manche', bet: 'Pari final', collect: 'Réponses secrètes (famille)', challenge: 'Défi « Dessine ou mime »', question: 'Question en cours', reveal: 'Réponse affichée', scores: 'Classement', final: 'Podium final' };
   const DIFFS = [['1', '★ Facile'], ['2', '★★ Moyen'], ['3', '★★★ Difficile'], ['mix', 'Mélangé'], ['prog', 'Progressif']];
   const SOURCES = { blindtest: 'Musique', zoom: 'Zoom mystère', images: 'Photos' };
 
@@ -139,7 +139,7 @@
       }
       if (s.phase !== 'final' && s.phase !== 'challenge') {
         const special = q && q.special;
-        const nextLabel = special && special.step === 'write' && s.phase === 'question' ? 'Passer au vote' : q && q.type === 'bombe' && s.phase === 'question' ? 'Faire exploser la bombe' : { intro: 'Commencer la manche', bet: 'Fermer les paris', collect: 'Commencer les questions', question: 'Afficher la réponse', reveal: 'Question suivante', scores: 'Manche suivante' }[s.phase];
+        const nextLabel = special && special.step === 'write' && s.phase === 'question' ? 'Passer au vote' : q && q.type === 'bombe' && s.phase === 'question' ? 'Faire exploser la bombe' : { rules: 'Passer la vidéo des règles', intro: 'Commencer la manche', bet: 'Fermer les paris', collect: 'Commencer les questions', question: 'Afficher la réponse', reveal: 'Question suivante', scores: 'Manche suivante' }[s.phase];
         const waitingVerdict = q && q.buzz && q.buzz.current && s.phase === 'question';
         html += `<button class="btn big" data-act="next" ${s.paused || waitingVerdict ? 'disabled' : ''}>⏭ ${nextLabel}</button>
           <div class="grid2">
@@ -242,7 +242,7 @@
     }
   });
 
-  const DUR = { intro: 5000, reveal: 8000, scores: 10000 };
+  const DUR = { rules: 45000, intro: 5000, reveal: 8000, scores: 10000 };
   function progressLoop() {
     cancelAnimationFrame(rafId);
     const step = () => {
