@@ -725,7 +725,8 @@
     const steps = top.map((p, i) => `<div class="step p${i + 1}"><div class="emoji">${esc(p.avatar)}</div><div class="nm">${esc(p.name)}</div><div class="sc">${fmt(p.score)} pts</div><div class="block">${i + 1}</div></div>`).join('');
     const teamLine = state.mode === 'equipes' && teams.length
       ? `<div class="final-teams">🏆 Équipe gagnante : <b style="color:${esc(teams[0].color)}">${esc(teams[0].name)}</b> (${fmt(teams[0].score)} pts de moyenne)</div>` : '';
-    el.innerHTML = `${topbar()}<h1 class="final-title brand">Bravo à tous !</h1>${teamLine}<div class="podium">${steps}</div>`;
+    const awards = (state.awards || []).map((a, i) => `<div class="award" style="animation-delay:${1200 + i * 500}ms"><span class="ic">${a.icon}</span><div><small>${esc(a.title)}</small><b>${esc(a.avatar)} ${esc(a.name)}</b><em>${esc(a.detail)}</em></div></div>`).join('');
+    el.innerHTML = `${topbar()}<h1 class="final-title brand">Bravo à tous !</h1>${teamLine}<div class="podium">${steps}</div>${awards ? `<div class="awards">${awards}</div>` : ''}`;
     confetti();
   }
 

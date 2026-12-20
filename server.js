@@ -48,7 +48,24 @@ const USED_FILE = path.join(DATA_DIR, 'deja-posees.json');
 function readList(file) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return []; } }
 const flagged = new Set(readList(FLAGGED_FILE));
 
+// Texte et réponse des questions signalées, pour que l'animateur puisse les relire et les rétablir.
+let flaggedCache = null;
+function flaggedList() {
+  if (flaggedCache) return flaggedCache;
+  const all = [...content.loadQuestions(DATA_DIR).map((q) => ({ id: q.id, text: q.q, answer: q.choices[q.answer], theme: q.theme })),
+    ...content.loadBluff(DATA_DIR).map((q) => ({ id: q.id, text: q.q, answer: q.answer, theme: 'Bluff' })),
+    ...content.loadZoom().map((z) => ({ id: z.id, text: `Zoom ${z.emoji}`, answer: z.answer, theme: 'Zoom' }))];
+  const byId = new Map(all.map((x) => [x.id, x]));
+  flaggedCache = [...flagged].map((id) => byId.get(id) || { id, text: id.startsWith('dz:') || id.startsWith('mp3:') ? 'Morceau de blind test' : 'Contenu retiré', answer: '', theme: '' });
+  return flaggedCache;
+}
+function saveFlagged() {
+  flaggedCache = null;
+  try { fs.writeFileSync(FLAGGED_FILE, JSON.stringify([...flagged], null, 1)); } catch (e) { console.warn('[buzzer] signalement non enregistré :', e.message); }
+}
+
 function reloadContent() {
+  flaggedCache = null;
   library.questions = content.loadQuestions(DATA_DIR);
   library.zoom = content.loadZoom();
   library.defis = content.loadDefis(DATA_DIR);
@@ -220,6 +237,7 @@ function broadcast() {
   admin.wifi = { ...settings.wifi };
   admin.backgrounds = content.loadBackgrounds(DATA_DIR);
   admin.deezer = { online: deezer.online, tracks: deezerTracks.length };
+  admin.flagged = flaggedList();
   io.to('admin').emit('state', admin);
   for (const [, s] of io.of('/').sockets) {
     if (s.data.role === 'player' && s.data.playerId) {
@@ -270,9 +288,17 @@ const ADMIN_ACTIONS = {
     const ids = game.currentIds();
     if (!ids.length) throw new Error('Aucune question affichée.');
     for (const id of ids) flagged.add(id);
-    try { fs.writeFileSync(FLAGGED_FILE, JSON.stringify([...flagged], null, 1)); } catch (e) { console.warn('[buzzer] signalement non enregistré :', e.message); }
+    saveFlagged();
     for (const k of Object.keys(library)) library[k] = library[k].filter((x) => !flagged.has(x.id));
+    scheduleBroadcast();
     return { count: ids.length };
+  },
+  unflag: (d) => {
+    if (d.all) flagged.clear();
+    else if (!flagged.delete(String(d.id))) throw new Error('Cette question n’est pas signalée.');
+    saveFlagged();
+    reloadContent();
+    scheduleBroadcast();
   },
   judge: (d) => game.judge(!!d.ok),
   judgeYes: () => game.judge(true),

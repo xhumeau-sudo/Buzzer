@@ -344,7 +344,7 @@
   // ---------- Onglet Réglages ----------
   function renderSetup() {
     const s = state;
-    const key = JSON.stringify([draft, dirty, s.phase, s.availability, s.themes, s.counts, s.wifi, s.deezer, s.theme, s.background, s.backgrounds]);
+    const key = JSON.stringify([draft, dirty, s.phase, s.availability, s.themes, s.counts, s.wifi, s.deezer, s.theme, s.background, s.backgrounds, s.flagged]);
     if (key === keys.setup) return;
     // On évite de reconstruire le formulaire pendant la saisie.
     const active = document.activeElement;
@@ -430,6 +430,14 @@
       </div>
 
       <div class="card">
+        <h2>Questions signalées <span class="hint">(${(s.flagged || []).length})</span></h2>
+        ${(s.flagged || []).length ? `<p class="hint">Elles ne sont plus posées. Rétablis celles qui étaient bonnes, et garde les autres ici pour les faire corriger.</p>
+        <div class="flagged">${s.flagged.map((f) => `<div class="flag-row"><div><b>${esc(f.text)}</b><small>${f.theme ? esc(f.theme) + ' · ' : ''}${f.answer ? 'Réponse : ' + esc(f.answer) : ''}</small></div><button type="button" class="btn ghost sm" data-unflag="${esc(f.id)}">Rétablir</button></div>`).join('')}</div>
+        ${s.flagged.length > 1 ? '<button type="button" class="btn ghost sm" data-unflag-all="1">Tout rétablir</button>' : ''}`
+        : '<p class="hint">Aucune. Pendant une partie, le bouton « 🚩 Signaler cette question » de l’onglet Partie écarte la question affichée.</p>'}
+      </div>
+
+      <div class="card">
         <h2>Contenu disponible</h2>
         <div class="kv"><span>🧠 Questions de culture générale</span><b>${s.counts.questions}</b></div>
         <div class="kv"><span>🔍 Zooms mystère</span><b>${s.counts.zoom}</b></div>
@@ -467,6 +475,8 @@
     const t = e.target.closest('button');
     if (!t) return;
     if (t.dataset.skin) { act('theme', { theme: t.dataset.skin }); }
+    else if (t.dataset.unflag) { act('unflag', { id: t.dataset.unflag }).then((ok) => ok && Buzzer.toast('Question rétablie')); }
+    else if (t.dataset.unflagAll) { if (confirm('Rétablir toutes les questions signalées ?')) act('unflag', { all: true }).then((ok) => ok && Buzzer.toast('Questions rétablies')); }
     else if (t.dataset.bg) { act('background', { value: t.dataset.bg }); }
     else if (t.dataset.mode) { draft.mode = t.dataset.mode; touch(); }
     else if (t.dataset.theme !== undefined) {

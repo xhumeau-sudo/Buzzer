@@ -461,3 +461,13 @@ body.shaking #stage { animation: screenshake .5s linear 2; }
 .fx.mini .fx-title { font-size: 3rem; text-shadow: none; animation: none; }
 .fx.mini .fx-sub { font-size: 1.8rem; animation: none; }
 .bluff .pill { font-size: 2.4rem; padding: .8rem 2rem; }
+
+/* Palmarès de fin de soirée */
+.awards { display: flex; flex-wrap: wrap; justify-content: center; gap: 1.2rem; padding: 0 2rem 1.5rem; }
+.award { display: flex; align-items: center; gap: 1rem; padding: .9rem 1.4rem; border-radius: 1.2rem; background: rgba(255,255,255,.1); border: 2px solid rgba(255,255,255,.18); opacity: 0; animation: awardIn .6s ease-out forwards; }
+.award .ic { font-size: 3rem; line-height: 1; }
+.award small { display: block; font-size: 1.15rem; text-transform: uppercase; letter-spacing: .06em; opacity: .75; }
+.award b { display: block; font-size: 1.9rem; }
+.award em { display: block; font-style: normal; font-size: 1.25rem; opacity: .85; }
+@keyframes awardIn { from { opacity: 0; transform: translateY(1.5rem) scale(.9); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .award { animation: none; opacity: 1; } }
