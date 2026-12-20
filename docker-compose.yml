@@ -5,6 +5,8 @@ services:
     image: buzzer:latest
     container_name: buzzer
     restart: unless-stopped
+    # Sur le NAS, le dossier data appartient au compte DSM : le conteneur tourne en root pour pouvoir y écrire.
+    user: "0:0"
     ports:
       # Port du NAS à gauche (8090 y est déjà pris par qBittorrent), port du conteneur à droite.
       - "18110:8090"
