@@ -181,10 +181,20 @@
         <button class="btn ghost sm" data-act="scoreAll" data-delta="100">🎁 +100 à tous</button>
         <button class="btn ghost sm" data-act="scoreAll" data-delta="-100">🌧 −100 à tous</button>
       </div>
+      <button class="btn ghost sm" data-act="scoreAllCustom">✏️ Points à tous (montant au choix)</button>
       ${q && ['question', 'reveal'].includes(s.phase) && !q.cancelled ? '<button class="btn ghost sm" data-act="cancelQuestion" data-confirm="Annuler cette question ? Les points et les jokers joués dessus sont rendus.">🚫 Annuler la question (contestée)</button>' : ''}
       <form id="msgForm" class="msg-row"><input id="msgText" maxlength="120" placeholder="Message sur la télé (ex. Pause dessert ! 🍰)" value="${esc(s.tvMessage ? s.tvMessage.text : '')}"><button class="btn sm">📢 Afficher</button></form>
       ${s.tvMessage ? '<button class="btn ghost sm" data-act="message">Retirer le message</button>' : ''}
       <p class="hint">Geler un joueur, lui offrir un joker ou lui lancer un défi « Dessine ou mime » : onglet Joueurs.</p></div>`;
+  }
+
+  // Montant libre : 500 pour donner, -250 pour retirer.
+  function askPoints(who) {
+    const t = prompt(`Combien de points pour ${who} ?\nEx. 500 pour donner, -250 pour retirer.`);
+    if (t === null) return 0;
+    const d = Math.round(Number(String(t).replace(/\s/g, '').replace(',', '.').replace('−', '-')));
+    if (!Number.isFinite(d) || !d) { Buzzer.toast('Montant invalide'); return 0; }
+    return Math.max(-100000, Math.min(100000, d));
   }
 
   document.addEventListener('click', (e) => {
@@ -195,6 +205,8 @@
     if (type === 'judge') act('judge', { ok: b.dataset.ok === '1' });
     else if (type === 'challengeJudge') act('challengeJudge', { ok: b.dataset.ok === '1' });
     else if (type === 'scoreAll') act('scoreAll', { delta: Number(b.dataset.delta) });
+    else if (type === 'scoreAllCustom') { const d = askPoints('tout le monde'); if (d) act('scoreAll', { delta: d }); }
+    else if (type === 'playerCustom') { const d = askPoints(b.dataset.name); if (d) act('player', { id: b.dataset.id, scoreDelta: d }); }
     else if (type === 'message') act('message', { text: '' });
     else if (type === 'gold') act('gold', {}).then((ok) => ok && Buzzer.toast('⭐ Question en or !'));
     else if (type === 'freeze') act('freeze', { id: b.dataset.id }).then((ok) => ok && Buzzer.toast('❄️ C’est noté'));
@@ -279,6 +291,7 @@
           ${teams ? `<select data-id="${p.id}" data-field="team" aria-label="Équipe de ${esc(p.name)}">${s.teams.map((t) => `<option value="${t.id}" ${p.team === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}
           <button class="btn ghost sm icon" data-act="player" data-id="${p.id}" data-delta="-100" aria-label="Retirer 100 points à ${esc(p.name)}">−100</button>
           <button class="btn ghost sm icon" data-act="player" data-id="${p.id}" data-delta="100" aria-label="Ajouter 100 points à ${esc(p.name)}">+100</button>
+          <button class="btn ghost sm icon" data-act="playerCustom" data-id="${p.id}" data-name="${esc(p.name)}" aria-label="Donner ou retirer un montant au choix à ${esc(p.name)}" title="Montant au choix">±</button>
           <button class="btn ghost sm icon" data-act="kick" data-id="${p.id}" data-confirm="Retirer ${esc(p.name)} de la partie ?" aria-label="Retirer ${esc(p.name)}">🗑</button>
         </div>
         ${s.phase !== 'lobby' && s.phase !== 'final' ? `<div class="tools powers-row">

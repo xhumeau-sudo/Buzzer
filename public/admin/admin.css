@@ -56,8 +56,8 @@ section { display: flex; flex-direction: column; gap: 12px; }
 .player .nm { font-weight: 800; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .player .nm small { color: var(--muted); font-weight: 600; display: block; font-size: 12px; }
 .player .sc { font-weight: 800; color: var(--gold); font-variant-numeric: tabular-nums; }
-.player .tools { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr auto auto auto; gap: 6px; }
-.player .tools.noteam { grid-template-columns: 1fr auto auto auto; }
+.player .tools { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr auto auto auto auto; gap: 6px; }
+.player .tools.noteam { grid-template-columns: 1fr auto auto auto auto; }
 .player select { min-height: 40px; padding: 6px 8px; font-size: 14px; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--green); margin-right: 4px; }
 .off .dot { background: var(--muted); }
