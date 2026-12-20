@@ -176,7 +176,8 @@ test('difficulté : réglable par niveau, points ×1,5 et ×2, repli sur la plus
   const { game, clock } = make();
   const k = game.join({ name: 'K', level: 'enfant' });
   const a = game.join({ name: 'A', level: 'adulte' });
-  game.setConfig({ rounds: [{ type: 'culture', count: 40, theme: '' }], autoAdvance: false, difficulty: { enfant: 2, adulte: 3 }, answerTime: 10 });
+  game.setConfig({ rounds: [{ type: 'culture', count: 30, theme: '' }], autoAdvance: false, difficulty: { enfant: 2, adulte: 3 }, answerTime: 10 });
+  game.rounds[0].count = 10000; // assez pour épuiser le stock « difficile »
   assert.strictEqual(game.difficulty.ado, 1, 'un niveau non précisé garde son réglage');
   game.start();
   clock.advance(5000);
