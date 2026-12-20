@@ -443,3 +443,11 @@ body.shaking #stage { animation: screenshake .5s linear 2; }
 .rs-skip:hover { background: #ffffff33; }
 .rs-hint { position: absolute; left: 0; bottom: .6rem; font-size: 1.5rem; color: var(--muted); }
 .fx.suspense .fx-emoji { animation: fxslam .5s cubic-bezier(.2, 1.8, .4, 1) both, shake .12s linear .5s infinite; }
+
+/* Photo mystère : gros plan puis plan large */
+.media-box img.photo2 { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.media-box img.photo2.wide { opacity: 0; transform: scale(1.15); transition: opacity 1s ease, transform 1.2s ease; }
+.media-box img.photo2.wide.on { opacity: 1; transform: none; }
+.photo-tag { position: absolute; left: 1.2rem; top: 1.2rem; z-index: 2; background: #000b; color: #fff; font-weight: 800; font-size: 1.8rem; padding: .5rem 1.2rem; border-radius: 99rem; }
+.photo-opts { display: grid; gap: .7rem; margin: 1rem 0; }
+.photo-opts .ans { font-size: 2.2rem; padding: .8rem 1.2rem; }

@@ -192,7 +192,15 @@ function loadBluff(dataDir) {
 function loadMystery(dataDir) {
   const meta = readJson(path.join(dataDir, 'mystere', 'mystere.json'), []);
   return (Array.isArray(meta) ? meta : []).filter((m) => m && /^[\w-]+\.(jpe?g|png|webp)$/i.test(m.file) && fs.existsSync(path.join(dataDir, 'mystere', m.file)))
-    .map((m) => ({ id: 'myst-' + m.file, file: m.file, src: '/media/mystere/' + encodeURIComponent(m.file), answer: String(m.answer || '').slice(0, 60), at: m.at || 0 }));
+    .map((m) => ({
+      id: 'myst-' + m.file,
+      file: m.file,
+      src: '/media/mystere/' + encodeURIComponent(m.file),
+      wide: m.wide && /^[\w-]+\.(jpe?g|png|webp)$/i.test(m.wide) && fs.existsSync(path.join(dataDir, 'mystere', m.wide)) ? '/media/mystere/' + encodeURIComponent(m.wide) : null,
+      answer: String(m.answer || '').slice(0, 60),
+      decoys: Array.isArray(m.decoys) ? m.decoys.map((d) => String(d).slice(0, 45)).filter(Boolean).slice(0, 7) : [],
+      at: m.at || 0,
+    }));
 }
 
 module.exports = { loadBluff, loadMystery, loadDefis, loadBackgrounds, loadQuestions, loadZoom, loadImages, loadLocalTracks, loadPlaylist, labelFromFile, normalizeQuestion };

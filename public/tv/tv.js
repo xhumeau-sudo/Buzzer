@@ -576,7 +576,7 @@
       bluff: 'Inventez une fausse réponse, puis trouvez la vraie !',
       bombe: 'Réponds juste pour passer la bombe avant qu’elle explose',
       famille: 'Répondez en secret, puis devinez qui a répondu quoi',
-      mystere: 'L’animateur a pris une photo : qui reconnaît l’objet ?',
+      mystere: 'L’animateur a pris un objet en très gros plan : qui le reconnaît ?',
     }[r.type];
     el.innerHTML = `${topbar()}
       <div class="center">
@@ -650,6 +650,7 @@
     const m = q.media;
     if (m.kind === 'zoom') return `<div class="zoom-emoji emoji" id="zoomEl">${esc(m.emoji)}</div>`;
     if (m.kind === 'images') return `<img id="zoomEl" alt="" src="${esc(m.src)}">`;
+    if (m.kind === 'photo2') return `<img class="photo2" alt="" src="${esc(m.src)}">${m.wide ? `<img class="photo2 wide ${reveal ? 'on' : ''}" id="photoWide" alt="" src="${esc(m.wide)}"><div class="photo-tag" id="photoTag">${reveal ? '🔎 Plan large' : '🔍 Très gros plan'}</div>` : ''}`;
     return `<div class="eq ${reveal || (q.buzz && q.buzz.current) ? 'stopped' : ''}" id="eq"><i></i><i></i><i></i><i></i><i></i></div><div class="audio-error hidden" id="audioErr"></div>`;
   }
 
@@ -664,7 +665,9 @@
       side = `<div class="buzzed"><div class="emoji">${esc(buzz.current.avatar)}</div><div class="nm">${esc(buzz.current.name)}</div><div class="media-hint">a buzzé ! Réponds à voix haute…</div></div>`;
     } else {
       const counts = state.choiceCounts || {};
-      side = `<h2 class="media-prompt">${esc(v.text)}</h2><div class="media-hint">${buzz ? 'Buzzez sur votre téléphone ! Les plus jeunes peuvent buzzer en premier.' : `Réponds sur ton téléphone : ${LEVEL_ORDER.filter((lv) => q.variants[lv]).map((lv) => `${LEVELS[lv].icon} ${counts[lv] || ''} choix`).join(' · ')}`}</div>`;
+      const all = Object.values(q.variants).sort((x, y) => y.choices.length - x.choices.length)[0];
+      const opts = q.media.kind === 'photo2' && all.choices.length ? `<div class="photo-opts">${all.choices.map((c, i) => `<span class="ans choice-${i % 8}"><span class="shape"></span>${esc(c)}</span>`).join('')}</div>` : '';
+      side = `<h2 class="media-prompt">${esc(v.text)}</h2>${opts}<div class="media-hint">${buzz ? 'Buzzez sur votre téléphone ! Les plus jeunes peuvent buzzer en premier.' : `Réponds sur ton téléphone : ${LEVEL_ORDER.filter((lv) => q.variants[lv]).map((lv) => `${LEVELS[lv].icon} ${counts[lv] || ''} choix`).join(' · ')}`}</div>`;
     }
     el.innerHTML = `${head}<div class="q-wrap"><div class="media-q">
       <div class="media-box ${reveal ? 'revealed' : ''}" id="mediaBox">${mediaHtml(q, reveal)}</div>
@@ -787,6 +790,13 @@
         timer.querySelector('span').textContent = frozen ? '⏸' : secs;
         timer.classList.toggle('low', !frozen && rem != null && rem <= 5000);
         if (!frozen && !state.paused && rem != null && rem <= 5000 && secs !== lastTick && secs > 0) { lastTick = secs; Buzzer.sfx.tick(); }
+        const wide = $('#photoWide');
+        if (wide && !frozen && ratio < 0.5 && !wide.classList.contains('on')) {
+          // Mi-temps : le plan large arrive comme indice.
+          wide.classList.add('on');
+          const t = $('#photoTag'); if (t) t.textContent = '🔎 Indice : plan large';
+          Buzzer.sfx.whoosh();
+        }
         const z = $('#zoomEl');
         if (z && !(frozen)) {
           // Le flou diminue avec le temps : plus on attend, plus c'est facile (mais moins on gagne).

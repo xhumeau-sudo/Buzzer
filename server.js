@@ -124,19 +124,25 @@ app.post('/api/mystere', express.raw({ type: ['image/jpeg', 'image/png', 'image/
   if (!Buffer.isBuffer(req.body) || req.body.length < 100) return res.status(400).json({ error: 'Image manquante.' });
   const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[req.get('content-type')] || 'jpg';
   const file = `photo-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`;
-  let answer = '';
-  try { answer = decodeURIComponent(String(req.get('x-answer') || '')).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60); } catch { /* réponse illisible : on s'en passe */ }
+  const clean = (h, max) => { try { return decodeURIComponent(String(req.get(h) || '')).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, max); } catch { return ''; } };
+  const answer = clean('x-answer', 60);
+  // Fausses réponses proposées par l'animateur, séparées par des « ; » (jusqu'à 7).
+  const decoys = [...new Set(clean('x-decoys', 400).split(';').map((d) => d.trim().slice(0, 45)).filter(Boolean))].slice(0, 7);
+  const wideFor = clean('x-wide-for', 80);
   try {
     fs.writeFileSync(path.join(DATA_DIR, 'mystere', file), req.body);
     const meta = readMysteryMeta();
-    meta.push({ file, answer, at: Date.now() });
+    const target = wideFor && meta.find((m) => m.file === wideFor);
+    // Deuxième photo (plan large) rattachée à la première.
+    if (target) target.wide = file;
+    else meta.push({ file, answer, decoys, at: Date.now() });
     fs.writeFileSync(MYSTERY_META, JSON.stringify(meta, null, 1));
   } catch (e) {
     return res.status(500).json({ error: 'Photo non enregistrée : ' + e.message });
   }
   library.mystery = content.loadMystery(DATA_DIR);
   game.changed('config');
-  return res.json({ ok: true, count: library.mystery.length });
+  return res.json({ ok: true, file, count: library.mystery.length });
 });
 app.use('/media/blindtest', express.static(path.join(DATA_DIR, 'blindtest'), { maxAge: '1d', dotfiles: 'ignore' }));
 app.get('/media/deezer/:id', async (req, res) => {

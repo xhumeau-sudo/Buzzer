@@ -1301,8 +1301,20 @@ class Game {
       const item = this.pick(this.content.mystery || [], () => true);
       if (!item) return null;
       const variants = {};
+      // Gros plan d'abord, puis le plan large (s'il y en a un) à mi-temps.
+      const media = { kind: 'photo2', src: item.src, wide: item.wide || null };
+      const decoys = (item.decoys || []).filter((d) => d && d.toLowerCase() !== String(item.answer || '').toLowerCase());
+      if (item.answer && decoys.length) {
+        // L'animateur a proposé des réponses : tout le monde choisit sur son téléphone.
+        // Les mêmes propositions pour tout le monde, dans le même ordre que sur la télé.
+        const choices = shuffle([item.answer, ...decoys.slice(0, 7)], this.rnd);
+        for (const level of levels) {
+          variants[level] = { qid: item.id, theme: '', text: 'Qu’est-ce que c’est ? Photo de l’animateur', choices, correct: choices.indexOf(item.answer), info: '' };
+        }
+        return { ...base, media, answerLabel: item.answer, variants };
+      }
       for (const level of levels) variants[level] = { qid: item.id, theme: '', text: 'Qu’est-ce que c’est ? Photo de l’animateur', choices: [], correct: null, info: '' };
-      return { ...base, type: 'buzzer', source: 'mystere', media: { kind: 'images', src: item.src }, answerLabel: item.answer || 'Photo mystère', variants, buzz: { current: null, at: null, excluded: [] } };
+      return { ...base, type: 'buzzer', source: 'mystere', media, answerLabel: item.answer || 'Photo mystère', variants, buzz: { current: null, at: null, excluded: [] } };
     }
 
     if (round.type === 'culture') {

@@ -160,9 +160,12 @@
       if (s.phase !== 'final') html += powersHtml(s, q);
     }
     html += `<form class="card" id="mystForm"><h2>📷 Photo mystère</h2>
-      <p class="hint">Prends un objet de la maison en très gros plan : il passera dans une manche « Photo mystère ». ${s.counts.mystery} photo${s.counts.mystery > 1 ? 's' : ''} en réserve.</p>
-      <input type="file" id="mystFile" accept="image/*" capture="environment">
-      <input id="mystAnswer" maxlength="60" placeholder="La réponse (ex. une passoire)" autocomplete="off">
+      <p class="hint">Prends un objet de la maison : d’abord en très gros plan, puis en plan plus large. Sur la télé, le gros plan s’affiche, puis le plan large à mi-temps comme indice. ${s.counts.mystery} photo${s.counts.mystery > 1 ? 's' : ''} en réserve.</p>
+      <label class="field">1. Très gros plan<input type="file" id="mystFile" accept="image/*" capture="environment"></label>
+      <label class="field">2. Plan plus large (facultatif)<input type="file" id="mystWide" accept="image/*" capture="environment"></label>
+      <input id="mystAnswer" maxlength="60" placeholder="La bonne réponse (ex. une passoire)" autocomplete="off">
+      <input id="mystDecoys" maxlength="400" placeholder="Fausses réponses, séparées par ; (ex. un tamis ; une râpe ; un entonnoir)" autocomplete="off">
+      <p class="hint">Avec des fausses réponses, chacun choisit sur son téléphone (plus on répond tôt, plus on gagne). Sans, c’est au buzzer.</p>
       <div class="grid2"><button class="btn sm" id="mystSend">Envoyer la photo</button><button type="button" class="btn ghost sm" data-act="mysteryClear" data-confirm="Vider la réserve de photos mystère ?" ${s.counts.mystery ? '' : 'disabled'}>Vider la réserve</button></div>
       <p class="hint">Ajoute ensuite une manche « 📷 Photo mystère » dans les réglages, ou pendant la partie entre deux manches.</p></form>`;
     html += `<div class="card"><label class="check"><input type="checkbox" id="playing" ${playing ? 'checked' : ''}> Je joue aussi (masquer les bonnes réponses ici)</label>
@@ -237,8 +240,15 @@
     $('#mystSend').disabled = true;
     try {
       const blob = await shrink(f);
-      const r = await fetch('/api/mystere', { method: 'POST', headers: { 'Content-Type': blob.type || 'image/jpeg', 'x-pin': Buzzer.storage.get('pin') || '', 'x-answer': encodeURIComponent($('#mystAnswer').value.trim()) }, body: blob }).then((x) => x.json());
-      if (r.ok) { Buzzer.toast(`📷 Photo ajoutée (${r.count} en réserve)`); $('#mystFile').value = ''; $('#mystAnswer').value = ''; } else Buzzer.toast(r.error || 'Envoi impossible');
+      const pin = Buzzer.storage.get('pin') || '';
+      const r = await fetch('/api/mystere', { method: 'POST', headers: { 'Content-Type': blob.type || 'image/jpeg', 'x-pin': pin, 'x-answer': encodeURIComponent($('#mystAnswer').value.trim()), 'x-decoys': encodeURIComponent($('#mystDecoys').value.trim()) }, body: blob }).then((x) => x.json());
+      const w = $('#mystWide').files[0];
+      if (r.ok && w) {
+        const wb = await shrink(w);
+        const r2 = await fetch('/api/mystere', { method: 'POST', headers: { 'Content-Type': wb.type || 'image/jpeg', 'x-pin': pin, 'x-wide-for': encodeURIComponent(r.file) }, body: wb }).then((x) => x.json());
+        if (!r2.ok) Buzzer.toast(r2.error || 'Plan large non envoyé');
+      }
+      if (r.ok) { Buzzer.toast(`📷 Photo ajoutée (${r.count} en réserve)`); ['#mystFile', '#mystWide', '#mystAnswer', '#mystDecoys'].forEach((k) => { $(k).value = ''; }); } else Buzzer.toast(r.error || 'Envoi impossible');
     } catch { Buzzer.toast('Envoi impossible'); }
     $('#mystSend').disabled = false;
   });

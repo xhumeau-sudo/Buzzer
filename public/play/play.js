@@ -323,7 +323,7 @@
       bluff: 'Invente une fausse réponse crédible, puis trouve la vraie parmi celles des autres.',
       bombe: 'Si tu as la bombe, réponds juste pour la passer avant qu’elle explose !',
       famille: 'Réponds en secret, puis devine qui a répondu quoi.',
-      mystere: 'L’animateur a pris une photo : buzze dès que tu sais ce que c’est !',
+      mystere: 'Regarde la télé : un objet en très gros plan, puis en plan large. Trouve ce que c’est !',
     }[r.type];
     app.innerHTML = `<div class="center">
       <div class="big emoji">${esc(r.icon)}</div>

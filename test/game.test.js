@@ -735,4 +735,20 @@ test('cadeau surprise : garder 500 pts, boîte mystère, chrono réduit 3 questi
   assert.strictEqual(game.bonuses.gift, true);
 });
 
+test('photo mystère : gros plan + plan large, avec les fausses réponses de l’animateur', () => {
+  const { game, clock } = make({ content: { mystery: [{ id: 'myst-b', src: '/media/mystere/b.jpg', wide: '/media/mystere/b2.jpg', answer: 'Une râpe', decoys: ['Un tamis', 'Une passoire', 'Un entonnoir'] }] } });
+  const a = game.join({ name: 'Léa', level: 'enfant' });
+  game.setConfig({ rounds: [{ type: 'mystere', count: 1 }] });
+  game.start();
+  clock.advance(5000);
+  const q = game.current;
+  assert.strictEqual(q.buzz, undefined);
+  assert.deepStrictEqual(q.media, { kind: 'photo2', src: '/media/mystere/b.jpg', wide: '/media/mystere/b2.jpg' });
+  const v = game.playerView(a.id).question;
+  assert.strictEqual(v.choices.length, 4);
+  assert.ok(v.choices.includes('Une râpe'));
+  assert.ok(game.answer(a.id, v.choices.indexOf('Une râpe')).ok);
+  assert.ok(a.score > 0);
+});
+
 console.log(`${count} tests réussis`);
