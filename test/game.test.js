@@ -777,4 +777,30 @@ test('difficultés : plusieurs cochées à la fois, et niveau expert', () => {
   assert.ok(a.score >= 1250 && a.score <= 2500, 'expert rapporte ×2,5');
 });
 
+test('expert pour les ados et palmarès de fin', () => {
+  const { game, clock } = make();
+  const a = game.join({ name: 'Ado', level: 'ado' });
+  const b = game.join({ name: 'Bob', level: 'ado' });
+  game.setConfig({ rounds: [{ type: 'culture', count: 6, theme: '' }], autoAdvance: false, difficulty: { ado: [4] }, bonuses: { rules: false, gift: false, bet: false } });
+  game.start();
+  clock.advance(5000);
+  for (let i = 0; i < 6; i++) {
+    const v = game.current.variants.ado;
+    assert.strictEqual(v.difficulty, 4, 'les ados reçoivent des questions Expert');
+    assert.strictEqual(v.choices.length, 6, 'avec le nombre de propositions des ados');
+    clock.advance(1000);
+    game.answer(a.id, v.correct);
+    game.answer(b.id, (v.correct + 1) % v.choices.length);
+    game.next(); game.next();
+    if (game.phase === 'scores') game.next();
+    if (game.phase === 'intro') clock.advance(8000);
+  }
+  while (game.phase !== 'final') game.next();
+  const awards = game.tvView().awards;
+  const serie = awards.find((x) => x.title === 'Plus longue série');
+  assert.ok(serie && serie.name === 'Ado' && /6/.test(serie.detail), 'la série de 6 revient à Ado');
+  assert.ok(awards.find((x) => x.title === 'Le plus précis').name === 'Ado');
+  assert.ok(awards.every((x) => x.name !== 'Bob'), 'aucun prix sans exploit');
+});
+
 console.log(`${count} tests réussis`);

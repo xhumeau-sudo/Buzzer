@@ -117,3 +117,10 @@ textarea { min-height: 0; resize: vertical; line-height: 1.35; font: inherit; }
 .diff-boxes { display: grid; grid-template-columns: 1fr 1fr; }
 .diff-boxes .chk { white-space: nowrap; font-size: 15px; gap: 8px; min-height: 36px; }
 .diff-boxes .chk input { width: 22px; height: 22px; min-height: 0; flex: none; margin: 0; padding: 0; }
+
+/* Questions signalées */
+.flagged { display: grid; gap: 8px; margin: 8px 0; max-height: 340px; overflow: auto; }
+.flag-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,.06); }
+.flag-row b { display: block; font-weight: 600; }
+.flag-row small { display: block; opacity: .75; }
+.flag-row .btn { flex: none; }

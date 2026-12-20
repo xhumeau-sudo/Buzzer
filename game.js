@@ -568,7 +568,7 @@ class Game {
     const level = holder.level;
     let x = null;
     for (const d of this.difficultyOrder(level)) {
-      x = this.pickFresh(this.content.questions, (y) => y.level === level && y.difficulty === d && !this.themesOff.has(y.theme));
+      x = this.pickFresh(this.content.questions, (y) => this.levelFits(y, level, d) && y.difficulty === d && !this.themesOff.has(y.theme));
       if (x) break;
     }
     if (!x) x = this.pick(this.content.questions, (y) => y.level === level) || this.pick(this.content.questions, () => true);
@@ -990,6 +990,16 @@ class Game {
     for (const p of players) {
       const a = q.answers[p.id];
       const correct = !!(a && a.correct);
+      const st = this.stats[p.id] || (this.stats[p.id] = { run: 0, best: 0, correct: 0, answered: 0, ms: 0, timed: 0, fooled: 0, buzz: 0 });
+      if (a && q.author !== p.id) {
+        st.answered++;
+        if (correct) {
+          st.correct++; st.run++; st.best = Math.max(st.best, st.run);
+          if (q.type === 'buzzer') st.buzz++;
+          else if (a.ms > 0) { st.ms += a.ms; st.timed++; }
+        } else st.run = 0;
+      }
+      if (a && a.fooled) st.fooled += a.fooled;
       if (q.doubles.has(p.id) && !correct) {
         const loss = Math.min(p.score, DOUBLE_PENALTY);
         p.score -= loss;
@@ -1066,6 +1076,8 @@ class Game {
     this.tvMessage = null;
     this.challenge = null;
     this.pendingChallenge = null;
+    this.stats = {}; // par joueur : séries, rapidité, précision… pour le palmarès de fin
+    this.awards = [];
   }
 
   start() {
@@ -1105,7 +1117,24 @@ class Game {
     this.setPhase('intro', INTRO_MS + (this.announce || this.isFinaleRound() ? 2500 : 0));
   }
 
+  // Palmarès de fin de soirée : un prix par exploit, seulement s'il a un vrai gagnant.
+  computeAwards() {
+    const rows = [...this.players.values()].map((p) => ({ p, st: this.stats[p.id] })).filter((r) => r.st);
+    const out = [];
+    const prize = (icon, title, list, value, label) => {
+      const best = list.slice().sort((a, b) => value(b) - value(a) || b.p.score - a.p.score)[0];
+      if (best) out.push({ icon, title, name: best.p.name, avatar: best.p.avatar, detail: label(best) });
+    };
+    prize('🔥', 'Plus longue série', rows.filter((r) => r.st.best >= 3), (r) => r.st.best, (r) => `${r.st.best} bonnes réponses d’affilée`);
+    prize('⚡', 'Le plus rapide', rows.filter((r) => r.st.timed >= 3), (r) => -r.st.ms / r.st.timed, (r) => `${(r.st.ms / r.st.timed / 1000).toFixed(1).replace('.', ',')} s en moyenne`);
+    prize('🎯', 'Le plus précis', rows.filter((r) => r.st.answered >= 5), (r) => r.st.correct / r.st.answered, (r) => `${Math.round((100 * r.st.correct) / r.st.answered)} % de bonnes réponses`);
+    prize('🎭', 'Roi du bluff', rows.filter((r) => r.st.fooled >= 1), (r) => r.st.fooled, (r) => `${r.st.fooled} joueur${r.st.fooled > 1 ? 's' : ''} piégé${r.st.fooled > 1 ? 's' : ''}`);
+    prize('🔔', 'As du buzzer', rows.filter((r) => r.st.buzz >= 2), (r) => r.st.buzz, (r) => `${r.st.buzz} buzz gagnants`);
+    return out;
+  }
+
   finish() {
+    this.awards = this.computeAwards();
     this.current = null;
     this.setPhase('final', null);
   }
@@ -1270,6 +1299,11 @@ class Game {
     return [...[1, 2, 3].sort((a, b) => Math.abs(a - target) - Math.abs(b - target) || b - a), 4];
   }
 
+  // Les questions Expert sont écrites pour les adultes : les ados les partagent quand l'animateur coche « Expert ».
+  levelFits(x, level, d) {
+    return x.level === level || (d === 4 && level === 'ado' && x.level === 'adulte');
+  }
+
   pick(list, filter) {
     let pool = list.filter((x) => !this.used.has(x.id) && filter(x));
     if (!pool.length) {
@@ -1350,7 +1384,7 @@ class Game {
         const allowed = (x) => (round.theme ? x.theme === round.theme : !this.themesOff.has(x.theme));
         let q = null;
         for (const d of this.difficultyOrder(level, round)) {
-          q = this.pickFresh(this.content.questions, (x) => x.level === level && allowed(x) && x.difficulty === d);
+          q = this.pickFresh(this.content.questions, (x) => this.levelFits(x, level, d) && allowed(x) && x.difficulty === d);
           if (q) break;
         }
         if (!q) q = this.pick(this.content.questions, (x) => x.level === level && allowed(x));
@@ -1771,6 +1805,7 @@ class Game {
       rounds: this.rounds.map((r) => ({ ...r, label: ROUND_TYPES[r.type].label, icon: ROUND_TYPES[r.type].icon })),
       question,
       ranking: this.ranking(),
+      awards: this.phase === 'final' ? this.awards : [],
       teams: this.teams,
       autoAdvance: this.autoAdvance,
       choiceCounts: this.choiceCounts,
@@ -1886,7 +1921,7 @@ class Game {
         zoom: this.content.zoom.length,
         images: this.content.images.length,
         blindtest: this.content.blindtest.length,
-        difficulty: Object.fromEntries(LEVELS.map((lv) => [lv, DIFFICULTIES.map((d) => this.content.questions.filter((x) => x.level === lv && x.difficulty === d).length)])),
+        difficulty: Object.fromEntries(LEVELS.map((lv) => [lv, DIFFICULTIES.map((d) => this.content.questions.filter((x) => this.levelFits(x, lv, d) && x.difficulty === d).length)])),
         mediaThemes: {
           images: [...new Set(this.content.images.map((x) => x.theme).filter(Boolean))],
           blindtest: [...new Set(this.content.blindtest.map((x) => x.theme).filter(Boolean))],
