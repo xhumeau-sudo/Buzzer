@@ -8,10 +8,10 @@ h2 { margin: 0; font-size: 18px; }
 h3 { margin: 0; font-size: 15px; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
 p { margin: 0; line-height: 1.4; }
 .field { display: flex; flex-direction: column; gap: 6px; font-weight: 700; font-size: 14px; text-align: left; min-width: 0; }
-input, select {
+input, select, textarea {
   background: var(--bg2); border: 2px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 16px; width: 100%; min-height: 44px; min-width: 0;
 }
-input:focus, select:focus { outline: none; border-color: var(--gold); }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--gold); }
 #pin { text-align: center; font-size: 24px; letter-spacing: .3em; }
 .error { color: #ff8a8e; font-weight: 600; min-height: 1.2em; }
 
@@ -104,3 +104,4 @@ section { display: flex; flex-direction: column; gap: 12px; }
 .powers h2 { margin-top: 0; }
 .msg-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
 .powers-row { grid-template-columns: auto 1fr auto !important; margin-top: 6px; }
+textarea { min-height: 0; resize: vertical; line-height: 1.35; font: inherit; }

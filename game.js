@@ -17,7 +17,29 @@ const ROUND_TYPES = {
   images: { label: 'Photos à deviner', icon: '🖼️', duration: 20 },
   blindtest: { label: 'Blind test', icon: '🎵', duration: 25 },
   buzzer: { label: 'Buzzer', icon: '🔴', duration: 30 },
+  bluff: { label: 'Bluff', icon: '🃏', duration: 75 },
+  bombe: { label: 'La bombe', icon: '💣', duration: 40 },
+  famille: { label: 'Questions sur la famille', icon: '👨‍👩‍👧', duration: 20 },
+  mystere: { label: 'Photo mystère', icon: '📷', duration: 30 },
 };
+
+// Manche Bluff : on invente une fausse réponse, puis on vote.
+const BLUFF_WRITE_MS = 45000;
+const BLUFF_VOTE_MS = 30000;
+const BLUFF_TRUTH = 1000;
+const BLUFF_FOOL = 500;
+// Manche La bombe : mèche cachée, passer la bombe en répondant juste.
+const BOMB_MIN_MS = 25000;
+const BOMB_MAX_MS = 45000;
+const BOMB_PASS = 200;
+const BOMB_BOOM = 300;
+// Manche famille : chacun répond en secret, puis « qui a répondu ça ? ».
+const FAMILY_COLLECT_MS = 45000;
+const FAMILY_PROMPTS = [
+  'Ton plat préféré ?', 'Le métier de tes rêves quand tu étais petit ?', 'Ton film ou dessin animé préféré ?', 'Ta plus grande peur ?',
+  'Le pays où tu rêves d’aller ?', 'Ton pire défaut ?', 'Ton animal préféré ?', 'Ton meilleur souvenir de Noël ?',
+  'La chanson que tu chantes sous la douche ?', 'Ton super-pouvoir rêvé ?',
+];
 
 // Sources possibles d'une manche Buzzer.
 const BUZZER_SOURCES = { blindtest: 'Musique', zoom: 'Zoom mystère', images: 'Photos' };
@@ -111,6 +133,7 @@ class Game {
     this.background = 'scene'; // 'scene' (décor de l'ambiance), 'none' (uni) ou adresse d'une image
     this.answerTime = 20; // secondes pour répondre à un QCM
     this.challengeTime = 60; // secondes pour faire deviner au défi « Dessine ou mime »
+    this.familyPrompts = FAMILY_PROMPTS.slice(); // questions de la manche famille, modifiables par l'animateur
     this.themesOff = new Set(); // thèmes de culture générale écartés par l'animateur
     this.bonuses = Object.fromEntries(Object.keys(BONUSES).map((k) => [k, true]));
     this.rounds = this.defaultRounds();
@@ -131,6 +154,10 @@ class Game {
       images: c.images.length >= 2,
       blindtest: c.blindtest.length >= 2,
       buzzer: c.blindtest.length >= 1 || c.zoom.length >= 1 || c.images.length >= 1,
+      bluff: (c.bluff || []).length > 0,
+      bombe: c.questions.length > 0,
+      famille: true,
+      mystere: (c.mystery || []).length > 0,
     };
   }
 
@@ -150,7 +177,7 @@ class Game {
     return r;
   }
 
-  setConfig({ mode, teamCount, teamNames, rounds, autoAdvance, choiceCounts, buzzDelays, themesOff, difficulty, answerTime, bonuses, challengeTime } = {}) {
+  setConfig({ mode, teamCount, teamNames, rounds, autoAdvance, choiceCounts, buzzDelays, themesOff, difficulty, answerTime, bonuses, challengeTime, familyPrompts } = {}) {
     if (this.phase !== 'lobby' && this.phase !== 'final') throw new Error('La configuration se change avant de lancer la partie.');
     if (mode === 'solo' || mode === 'equipes') this.mode = mode;
     if (Number.isInteger(teamCount) && teamCount >= 2 && teamCount <= 4) {
@@ -173,6 +200,10 @@ class Game {
     }
     if (ANSWER_TIMES.includes(Number(answerTime))) this.answerTime = Number(answerTime);
     if (CHALLENGE_TIMES.includes(Number(challengeTime))) this.challengeTime = Number(challengeTime);
+    if (Array.isArray(familyPrompts)) {
+      const list = familyPrompts.map((t) => String(t || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 80)).filter(Boolean).slice(0, 30);
+      this.familyPrompts = list.length ? list : FAMILY_PROMPTS.slice();
+    }
     if (bonuses && typeof bonuses === 'object') for (const k of Object.keys(BONUSES)) if (typeof bonuses[k] === 'boolean') this.bonuses[k] = bonuses[k];
     if (Array.isArray(themesOff)) {
       const all = this.themes();
@@ -289,6 +320,192 @@ class Game {
     p.jokers = Object.fromEntries(JOKERS.map((j) => [j, 1]));
     p.armedDouble = false;
     p.bet = 0;
+  }
+
+  // ---------- Manche Bluff ----------
+  static norm(t) {
+    return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+
+  bluffWrite(playerId, text) {
+    const q = this.current;
+    const p = this.players.get(playerId);
+    if (!p || !q || q.type !== 'bluff' || this.phase !== 'question' || q.step !== 'write' || this.paused) throw new Error('Ce n’est pas le moment d’écrire.');
+    if (q.frozen.has(playerId)) throw new Error('Tu es gelé pour cette question.');
+    const t = String(text || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60);
+    if (!t) throw new Error('Écris une réponse.');
+    if (Game.norm(t) === Game.norm(q.truth)) throw new Error('C’est la vraie réponse ! Invente une fausse réponse.');
+    q.fakes[playerId] = t;
+    this.changed('answer');
+    this.checkAllAnswered();
+  }
+
+  // Les fausses réponses (identiques regroupées) et la vraie, mélangées.
+  bluffStartVote() {
+    const q = this.current;
+    const groups = new Map();
+    for (const [id, t] of Object.entries(q.fakes)) {
+      const k = Game.norm(t);
+      if (!groups.has(k)) groups.set(k, { text: t, authors: [] });
+      groups.get(k).authors.push(id);
+    }
+    const opts = [...groups.values()].map((g) => ({ text: g.text, authors: g.authors, truth: false }));
+    // Avec peu d'inventions, on ajoute des leurres du jeu pour que le vote reste intéressant.
+    const decoys = shuffle((this.content.bluff || []).filter((b) => b.answer !== q.truth).map((b) => b.answer), this.rnd);
+    while (opts.length < 3 && decoys.length) {
+      const d = decoys.pop();
+      if (!opts.some((o) => Game.norm(o.text) === Game.norm(d))) opts.push({ text: d, authors: [], truth: false });
+    }
+    opts.push({ text: q.truth, authors: [], truth: true });
+    q.options = shuffle(opts, this.rnd);
+    q.step = 'vote';
+    for (const v of Object.values(q.variants)) { v.choices = q.options.map((o) => o.text); v.correct = q.options.findIndex((o) => o.truth); }
+    this.setPhase('question', BLUFF_VOTE_MS);
+    q.startedAt = this.now();
+    q.duration = BLUFF_VOTE_MS;
+  }
+
+  // Fermeture forcée pendant l'écriture : on prépare quand même les propositions pour la révélation.
+  bluffStartVoteSilently(q) {
+    const saved = [this.phase, this.phaseEndsAt, this.timer];
+    this.bluffStartVote();
+    this.clearTimer();
+    [this.phase, this.phaseEndsAt] = saved;
+  }
+
+  bluffCanVote(playerId) {
+    const q = this.current;
+    return !!q && q.options.some((o) => !o.authors.includes(playerId));
+  }
+
+  bluffVote(playerId, choice) {
+    const q = this.current;
+    if (q.step !== 'vote') return { ok: false, reason: 'closed' };
+    if (q.votes[playerId] !== undefined) return { ok: false, reason: 'already' };
+    if (q.frozen.has(playerId)) return { ok: false, reason: 'frozen' };
+    const o = q.options[choice];
+    if (!Number.isInteger(choice) || !o) return { ok: false, reason: 'invalid' };
+    if (o.authors.includes(playerId)) return { ok: false, reason: 'own' };
+    q.votes[playerId] = choice;
+    this.changed('answer');
+    this.checkAllAnswered();
+    return { ok: true };
+  }
+
+  // Points du bluff : trouver la vérité, et piéger les autres avec son invention.
+  bluffScore(q) {
+    const mult = (id) => this.multiplier(q, id);
+    const fooled = {};
+    for (const [id, choice] of Object.entries(q.votes)) {
+      const o = q.options[choice];
+      const p = this.players.get(id);
+      if (!p || !o) continue;
+      if (o.truth) {
+        const pts = Math.round(BLUFF_TRUTH * mult(id));
+        q.answers[id] = { choice, correct: true, points: pts, base: BLUFF_TRUTH, ms: 0, level: p.level };
+        p.score += pts;
+      } else {
+        q.answers[id] = { choice, correct: false, points: 0, base: 0, ms: 0, level: p.level };
+        for (const a of o.authors) fooled[a] = (fooled[a] || []).concat(id);
+      }
+    }
+    for (const [authorId, victims] of Object.entries(fooled)) {
+      const p = this.players.get(authorId);
+      if (!p) continue;
+      const pts = BLUFF_FOOL * victims.length;
+      p.score += pts;
+      const a = q.answers[authorId] || (q.answers[authorId] = { choice: null, correct: false, points: 0, base: 0, ms: 0, level: p.level });
+      a.points += pts;
+      a.fooled = victims.length;
+      // Piéger quelqu'un compte comme une bonne réponse pour la série.
+      a.correct = a.correct || victims.length > 0;
+    }
+    q.fooled = fooled;
+  }
+
+  // ---------- Manche La bombe ----------
+  bombQuestion(holder) {
+    const level = holder.level;
+    let x = null;
+    for (const d of this.difficultyOrder(level)) {
+      x = this.pickFresh(this.content.questions, (y) => y.level === level && y.difficulty === d && !this.themesOff.has(y.theme));
+      if (x) break;
+    }
+    if (!x) x = this.pick(this.content.questions, (y) => y.level === level) || this.pick(this.content.questions, () => true);
+    if (!x) return null;
+    // Toujours 4 propositions : la bombe va vite.
+    const wrong = shuffle(x.choices.map((_, i) => i).filter((i) => i !== x.answer), this.rnd).slice(0, Math.min(3, this.choiceCounts[level] - 1));
+    const order = shuffle([x.answer, ...wrong], this.rnd);
+    return { id: uid(6), qid: x.id, text: x.q, theme: x.theme, choices: order.map((i) => x.choices[i]), correct: order.indexOf(x.answer) };
+  }
+
+  bombAnswer(playerId, choice) {
+    const q = this.current;
+    if (q.holder !== playerId) return { ok: false, reason: 'invalid' };
+    if (q.frozen.has(playerId)) return { ok: false, reason: 'frozen' };
+    const sub = q.sub;
+    if (!sub || !Number.isInteger(choice) || choice < 0 || choice >= sub.choices.length) return { ok: false, reason: 'invalid' };
+    const p = this.players.get(playerId);
+    if (choice === sub.correct) {
+      p.score += BOMB_PASS;
+      const others = this.activePlayers().filter((x) => x.id !== playerId && !q.frozen.has(x.id));
+      const pool = others.length > 1 ? others.filter((x) => x.id !== (q.passes.length ? q.passes[q.passes.length - 1].from : null)) : others;
+      const next = pool[Math.floor(this.rnd() * pool.length)] || p;
+      q.passes.push({ from: playerId, to: next.id });
+      q.answers[playerId] = { choice: null, correct: true, points: ((q.answers[playerId] && q.answers[playerId].points) || 0) + BOMB_PASS, ms: 0, level: p.level };
+      q.holder = next.id;
+      q.sub = this.bombQuestion(next);
+      this.changed('bomb');
+      return { ok: true, correct: true };
+    }
+    // Mauvaise réponse : on garde la bombe, avec une nouvelle question.
+    q.misses = (q.misses || 0) + 1;
+    q.sub = this.bombQuestion(p);
+    this.changed('bomb');
+    return { ok: true, correct: false };
+  }
+
+  bombExplode() {
+    const q = this.current;
+    const p = this.players.get(q.holder);
+    if (p) {
+      const loss = Math.min(p.score, BOMB_BOOM);
+      p.score -= loss;
+      q.exploded = { id: p.id, name: p.name, avatar: p.avatar, loss };
+      const a = q.answers[p.id] || (q.answers[p.id] = { choice: null, correct: false, points: 0, ms: 0, level: p.level });
+      a.correct = false;
+      a.points -= loss;
+    }
+    return this.closeQuestion();
+  }
+
+  // ---------- Manche famille ----------
+  familyCollect() {
+    const prompts = shuffle(this.familyPrompts, this.rnd);
+    const active = this.activePlayers();
+    this.family = { prompts: {}, answers: [] };
+    active.forEach((p, i) => { this.family.prompts[p.id] = prompts[i % prompts.length]; });
+    this.current = null;
+    this.setPhase('collect', FAMILY_COLLECT_MS);
+  }
+
+  familyAnswer(playerId, text) {
+    const p = this.players.get(playerId);
+    const fam = this.family;
+    if (!p || !fam || this.phase !== 'collect') throw new Error('Ce n’est pas le moment.');
+    const t = String(text || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60);
+    if (!t) throw new Error('Écris ta réponse.');
+    if (!fam.prompts[playerId]) fam.prompts[playerId] = this.familyPrompts[Math.floor(this.rnd() * this.familyPrompts.length)];
+    fam.answers = fam.answers.filter((a) => a.playerId !== playerId);
+    fam.answers.push({ playerId, name: p.name, prompt: fam.prompts[playerId], text: t, used: false });
+    this.changed('collect');
+    const active = this.activePlayers();
+    if (active.length && active.every((x) => fam.answers.some((a) => a.playerId === x.id))) {
+      this.clearTimer();
+      this.phaseEndsAt = this.now() + 1200;
+      this.timer = this.timers.setTimeout(() => this.next(), 1200);
+      this.changed('phase');
+    }
   }
 
   // ---------- Pouvoirs de l'animateur ----------
@@ -559,7 +776,7 @@ class Game {
     if (!p.jokers[kind]) throw new Error('Tu as déjà utilisé ce joker.');
     if (q.answers[playerId]) throw new Error('Tu as déjà répondu.');
     if (kind === 'fifty') {
-      if (q.type === 'buzzer') throw new Error('Pas de 50/50 au buzzer.');
+      if (['buzzer', 'bombe', 'bluff'].includes(q.type)) throw new Error('Pas de 50/50 dans cette manche.');
       if (q.fifty[playerId]) throw new Error('Déjà utilisé sur cette question.');
       const v = q.variants[p.level] || q.variants[Object.keys(q.variants)[0]];
       const wrong = shuffle(v.choices.map((_, i) => i).filter((i) => i !== v.correct), this.rnd);
@@ -630,7 +847,7 @@ class Game {
         add(p.id, '💰', 'Double mise perdue', -loss);
       }
       if (this.bonuses.streak) {
-        const took = q.frozen.has(p.id) ? false : q.type === 'buzzer' ? !!a : p.connected || !!a;
+        const took = q.frozen.has(p.id) || q.author === p.id ? false : q.type === 'buzzer' || q.type === 'bombe' ? !!a : p.connected || !!a;
         if (correct) p.streak++;
         else if (took) p.streak = 0;
         const bonus = correct ? STREAK_BONUS[p.streak] || (p.streak > 5 && p.streak % 5 === 0 ? STREAK_BONUS[5] : 0) : 0;
@@ -726,11 +943,12 @@ class Game {
     // Questions en or : 1 par manche, 2 à partir de 8 questions (jamais au buzzer, déjà très disputé).
     const round = this.rounds[this.roundIndex];
     this.goldIdx = new Set();
-    if (this.bonuses.gold && round.type !== 'buzzer') {
+    if (this.bonuses.gold && !['buzzer', 'bombe'].includes(round.type)) {
       const n = round.count >= 8 ? 2 : 1;
       const idx = shuffle(Array.from({ length: round.count }, (_, i) => i), this.rnd).slice(0, n);
       idx.forEach((i) => this.goldIdx.add(i));
     }
+    this.family = null; // réponses de la manche famille, collectées au début de la manche
     this.remontada();
     this.setPhase('intro', INTRO_MS + (this.announce || this.isFinaleRound() ? 2500 : 0));
   }
@@ -746,14 +964,18 @@ class Game {
     switch (this.phase) {
       case 'intro': return this.nextQuestion();
       case 'bet': return this.nextQuestion();
+      case 'collect': return this.nextQuestion();
       case 'question':
         if (this.current && this.current.buzz && this.current.buzz.current) return undefined; // on attend le verdict
+        if (this.current && this.current.type === 'bluff' && this.current.step === 'write') return this.bluffStartVote();
+        if (this.current && this.current.type === 'bombe') return this.bombExplode();
         return this.closeQuestion();
       case 'challenge': return this.challengeNext();
       case 'reveal': {
         if (this.pendingChallenge) return this.launchChallenge(this.pendingChallenge);
         const round = this.rounds[this.roundIndex];
-        const last = this.questionIndex + 1 >= round.count || !this.current || this.current.lastAvailable;
+        const famDone = round.type === 'famille' && this.family && !this.family.answers.some((a) => !a.used);
+        const last = this.questionIndex + 1 >= round.count || !this.current || this.current.lastAvailable || famDone;
         if (last) return this.setPhase('scores', SCORES_MS);
         return this.nextQuestion();
       }
@@ -785,6 +1007,8 @@ class Game {
       for (const p of this.players.values()) { p.bet = 0; p.betShare = 0; }
       return this.setPhase('bet', BET_MS);
     }
+    // Manche famille : on commence par recueillir les réponses secrètes de chacun.
+    if (round.type === 'famille' && !this.family) return this.familyCollect();
     const betting = this.phase === 'bet';
     for (const p of this.players.values()) p.challengeStake = 0; // les défis non tentés expirent
     this.questionIndex++;
@@ -806,19 +1030,27 @@ class Game {
     q.doubles = new Set();
     q.scoresBefore = Object.fromEntries([...this.players.values()].map((p) => [p.id, p.score]));
     // La double mise armée s'applique à la prochaine question à choix (pas au buzzer).
-    if (q.type !== 'buzzer') {
+    if (q.type !== 'buzzer' && q.type !== 'bombe') {
       for (const p of this.players.values()) if (p.armedDouble) { p.armedDouble = false; q.doubles.add(p.id); }
     }
     this.current = q;
-    this.setPhase('question', (this.answerTime + (EXTRA_TIME[round.type] || 0)) * 1000);
+    let ms = (this.answerTime + (EXTRA_TIME[round.type] || 0)) * 1000;
+    if (q.type === 'bluff') ms = BLUFF_WRITE_MS;
+    if (q.type === 'bombe') ms = q.fuse;
+    this.setPhase('question', ms);
     q.startedAt = this.now();
     q.duration = this.phaseEndsAt - q.startedAt;
+    if (q.type === 'bombe') q.subStartedAt = q.startedAt;
   }
 
   closeQuestion() {
     const q = this.current;
     if (!q || q.closed) return;
     q.closed = true;
+    if (q.type === 'bluff') {
+      if (q.step === 'write') this.bluffStartVoteSilently(q);
+      this.bluffScore(q);
+    }
     this.settle(q);
     // Les joueurs qui n'ont pas répondu ne gagnent rien.
     this.history.push({ round: this.roundIndex, index: this.questionIndex, type: q.type });
@@ -872,6 +1104,49 @@ class Game {
   buildQuestion(round) {
     const levels = this.levelsInPlay();
     const base = { id: uid(6), type: round.type, answers: {}, closed: false, lastAvailable: false };
+
+    if (round.type === 'bluff') {
+      const item = this.pick(this.content.bluff || [], (x) => !round.theme || x.theme === round.theme) || this.pick(this.content.bluff || [], () => true);
+      if (!item) return null;
+      const variants = {};
+      for (const level of levels) variants[level] = { qid: item.id, theme: item.theme || '', text: item.q, choices: [], correct: null, info: item.info || '', infoType: item.infoType || 'saviez-vous' };
+      return { ...base, step: 'write', truth: item.answer, fakes: {}, options: [], votes: {}, answerLabel: item.answer, variants };
+    }
+
+    if (round.type === 'bombe') {
+      const active = this.activePlayers();
+      if (!active.length) return null;
+      const holder = active[Math.floor(this.rnd() * active.length)];
+      const fuse = BOMB_MIN_MS + Math.floor(this.rnd() * (BOMB_MAX_MS - BOMB_MIN_MS));
+      const q = { ...base, holder: holder.id, fuse, passes: [], exploded: null, variants: { adulte: { qid: 'bombe', theme: '', text: 'La bombe', choices: [], correct: null, info: '' } } };
+      q.sub = this.bombQuestion(holder);
+      return q;
+    }
+
+    if (round.type === 'famille') {
+      const fam = this.family;
+      const left = fam ? fam.answers.filter((a) => !a.used) : [];
+      if (!left.length) return null;
+      const a = left[Math.floor(this.rnd() * left.length)];
+      a.used = true;
+      const author = this.players.get(a.playerId);
+      const others = shuffle([...this.players.values()].filter((p) => p.id !== a.playerId), this.rnd);
+      const variants = {};
+      for (const level of levels) {
+        const n = Math.max(2, Math.min(this.choiceCounts[level], others.length + 1));
+        const names = shuffle([author ? author.name : a.name, ...others.slice(0, n - 1).map((p) => p.name)], this.rnd);
+        variants[level] = { qid: 'fam-' + a.playerId, theme: 'Famille', text: `Qui a répondu « ${a.text} » à « ${a.prompt} » ?`, choices: names, correct: names.indexOf(author ? author.name : a.name), info: '' };
+      }
+      return { ...base, author: a.playerId, variants };
+    }
+
+    if (round.type === 'mystere') {
+      const item = this.pick(this.content.mystery || [], () => true);
+      if (!item) return null;
+      const variants = {};
+      for (const level of levels) variants[level] = { qid: item.id, theme: '', text: 'Qu’est-ce que c’est ? Photo de l’animateur', choices: [], correct: null, info: '' };
+      return { ...base, type: 'buzzer', source: 'mystere', media: { kind: 'images', src: item.src }, answerLabel: item.answer || 'Photo mystère', variants, buzz: { current: null, at: null, excluded: [] } };
+    }
 
     if (round.type === 'culture') {
       const variants = {};
@@ -965,6 +1240,9 @@ class Game {
     const q = this.current;
     if (!p || !q || this.phase !== 'question' || this.paused) return { ok: false, reason: 'closed' };
     if (q.type === 'buzzer') return { ok: false, reason: 'invalid' };
+    if (q.type === 'bombe') return this.bombAnswer(playerId, choice);
+    if (q.type === 'bluff') return this.bluffVote(playerId, choice);
+    if (q.type === 'famille' && q.author === playerId) return { ok: false, reason: 'author' };
     if (q.answers[playerId]) return { ok: false, reason: 'already' };
     if (q.frozen.has(playerId)) return { ok: false, reason: 'frozen' };
     const v = q.variants[p.level] || q.variants[Object.keys(q.variants)[0]];
@@ -986,7 +1264,19 @@ class Game {
   checkAllAnswered() {
     const q = this.current;
     if (this.phase !== 'question' || !q || this.paused) return;
-    const active = this.activePlayers().filter((p) => !q.frozen.has(p.id));
+    let active = this.activePlayers().filter((p) => !q.frozen.has(p.id));
+    if (q.type === 'bombe') return;
+    if (q.type === 'famille') active = active.filter((p) => p.id !== q.author);
+    if (q.type === 'bluff') {
+      const done = q.step === 'write' ? (p) => q.fakes[p.id] : (p) => q.votes[p.id] !== undefined || !this.bluffCanVote(p.id);
+      if (active.length && active.every(done)) {
+        this.clearTimer();
+        this.phaseEndsAt = this.now() + 1000;
+        this.timer = this.timers.setTimeout(() => this.next(), 1000);
+        this.changed('phase');
+      }
+      return;
+    }
     if (q.type === 'buzzer') {
       if (!q.buzz.current && active.length && active.every((p) => q.buzz.excluded.includes(p.id))) {
         this.clearTimer();
@@ -1085,7 +1375,7 @@ class Game {
   }
 
   pause() {
-    if (this.paused || !['intro', 'bet', 'question', 'reveal', 'scores', 'challenge'].includes(this.phase)) return;
+    if (this.paused || !['intro', 'bet', 'collect', 'question', 'reveal', 'scores', 'challenge'].includes(this.phase)) return;
     if (this.phase === 'challenge' && this.challenge && this.challenge.buzz.current) { this.paused = true; this.changed('phase'); return; }
     this.paused = true;
     const q = this.current;
@@ -1105,7 +1395,7 @@ class Game {
       const elapsedBefore = this.current.duration - (rem || 0);
       this.current.startedAt = this.now() - elapsedBefore;
     }
-    if (rem !== null && (this.autoAdvance || ['question', 'intro', 'bet', 'challenge'].includes(this.phase))) {
+    if (rem !== null && (this.autoAdvance || ['question', 'intro', 'bet', 'challenge', 'collect'].includes(this.phase))) {
       this.phaseEndsAt = this.now() + rem;
       this.timer = this.timers.setTimeout(() => this.next(), rem);
     } else {
@@ -1118,7 +1408,7 @@ class Game {
     this.clearTimer();
     this.phase = phase;
     // La question et l'intro avancent toujours seules ; le reste suit le mode automatique.
-    const timed = ms && (['question', 'intro', 'bet', 'challenge'].includes(phase) || this.autoAdvance);
+    const timed = ms && (['question', 'intro', 'bet', 'challenge', 'collect'].includes(phase) || this.autoAdvance);
     this.phaseEndsAt = timed ? this.now() + ms : null;
     if (timed) this.timer = this.timers.setTimeout(() => this.next(), ms);
     this.changed('phase');
@@ -1150,6 +1440,50 @@ class Game {
   }
 
   // ---------- Vues ----------
+  mini(id) {
+    const p = this.players.get(id);
+    return p ? { id: p.id, name: p.name, avatar: p.avatar } : null;
+  }
+
+  // Détails propres aux manches Bluff, Bombe et Famille (sans rien dévoiler avant l'heure).
+  specialView(q, viewer) {
+    const reveal = this.phase === 'reveal';
+    if (q.type === 'bluff') {
+      const out = { step: q.step, writers: Object.keys(q.fakes), voters: Object.keys(q.votes), truth: reveal ? q.truth : null };
+      if (q.step === 'vote' || reveal) {
+        out.options = q.options.map((o, i) => ({
+          text: o.text,
+          mine: viewer ? o.authors.includes(viewer) : false,
+          truth: reveal ? o.truth : undefined,
+          authors: reveal ? o.authors.map((id) => this.mini(id)).filter(Boolean) : undefined,
+          voters: reveal ? Object.entries(q.votes).filter(([, c]) => c === i).map(([id]) => this.mini(id)).filter(Boolean) : undefined,
+        }));
+      }
+      if (viewer) { out.myFake = q.fakes[viewer] || null; out.myVote = q.votes[viewer] !== undefined ? q.votes[viewer] : null; out.fooled = reveal && q.fooled ? (q.fooled[viewer] || []).length : 0; out.canVote = this.bluffCanVote(viewer); }
+      return out;
+    }
+    if (q.type === 'bombe') {
+      const out = { holder: this.mini(q.holder), passes: q.passes.length, exploded: q.exploded, chain: q.passes.slice(-6).map((x) => this.mini(x.to)).filter(Boolean) };
+      if (q.sub) out.sub = { id: q.sub.id, text: q.sub.text, theme: q.sub.theme, choices: q.sub.choices };
+      if (viewer) out.mine = q.holder === viewer;
+      return out;
+    }
+    if (q.type === 'famille') return { author: reveal ? this.mini(q.author) : null, isAuthor: viewer ? q.author === viewer : false };
+    return null;
+  }
+
+  collectView(viewer) {
+    if (this.phase !== 'collect' || !this.family) return null;
+    const fam = this.family;
+    const out = { answered: fam.answers.map((a) => a.playerId), total: this.activePlayers().length };
+    if (viewer) {
+      out.prompt = fam.prompts[viewer] || this.familyPrompts[0];
+      const mine = fam.answers.find((a) => a.playerId === viewer);
+      out.myAnswer = mine ? mine.text : null;
+    }
+    return out;
+  }
+
   timing() {
     return {
       phaseEndsAt: this.phaseEndsAt,
@@ -1217,6 +1551,7 @@ class Game {
         events: reveal ? q.events || [] : [],
         cancelled: !!q.cancelled,
         frozen: [...q.frozen],
+        special: this.specialView(q),
       };
     }
     const betting = this.phase === 'bet' ? [...this.players.values()].filter((p) => p.connected).map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, bet: p.bet, share: p.betShare || 0 })) : null;
@@ -1227,6 +1562,7 @@ class Game {
       finaleRound: this.isFinaleRound(),
       betting,
       tvMessage: this.tvMessage,
+      collect: this.collectView(),
       challenge: this.challengeView(),
       challengeTime: this.challengeTime,
       theme: this.theme,
@@ -1288,6 +1624,7 @@ class Game {
         events: reveal ? q.events || [] : [],
         cancelled: !!q.cancelled,
         frozenMe: q.frozen.has(id),
+        special: this.specialView(q, id),
       };
       if (q.buzz) {
         question.buzz = {
@@ -1311,6 +1648,7 @@ class Game {
       announce: this.phase === 'intro' ? this.announce : null,
       finaleRound: this.isFinaleRound(),
       challenge: this.challengeView(id),
+      collect: this.collectView(id),
       challengeOffer: p.challengeStake && ['reveal', 'scores'].includes(this.phase) && !this.challenge ? { stake: p.challengeStake, pending: !!(this.pendingChallenge && this.pendingChallenge.playerId === id) } : null,
       nextIsBuzzer: !!(this.rounds[this.roundIndex + (this.phase === 'scores' ? 1 : 0)] && this.rounds[this.roundIndex + (this.phase === 'scores' ? 1 : 0)].type === 'buzzer'),
       teams: this.teams,
@@ -1329,6 +1667,8 @@ class Game {
       availability: this.availability(),
       themes: this.themes(),
       counts: {
+        mystery: (this.content.mystery || []).length,
+        bluff: (this.content.bluff || []).length,
         questions: this.content.questions.length,
         zoom: this.content.zoom.length,
         images: this.content.images.length,
@@ -1343,10 +1683,11 @@ class Game {
       bonusTypes: BONUSES,
       challenge: this.challengeView('admin'),
       forceGold: this.forceGold,
+      familyPrompts: this.familyPrompts,
       freezeNext: [...this.freezeNext],
       pendingChallenge: this.pendingChallenge,
       // L'animateur voit la bonne réponse pendant la question.
-      solution: q && this.phase === 'question' ? (q.answerLabel || Object.fromEntries(Object.entries(q.variants).map(([lv, v]) => [lv, v.choices[v.correct]]))) : null,
+      solution: q && this.phase === 'question' ? (q.type === 'bombe' ? (q.sub ? q.sub.choices[q.sub.correct] : '') : q.answerLabel || Object.fromEntries(Object.entries(q.variants).map(([lv, v]) => [lv, v.choices[v.correct]]))) : null,
     };
   }
 }

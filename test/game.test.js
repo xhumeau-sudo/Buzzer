@@ -37,6 +37,8 @@ function lib(extra = {}) {
     zoom: content.loadZoom(),
     images: [],
     defis: content.loadDefis(),
+    bluff: content.loadBluff(),
+    mystery: [{ id: 'myst-a', src: '/media/mystere/a.jpg', answer: 'La passoire' }],
     blindtest: Array.from({ length: 12 }, (_, i) => ({ id: 't' + i, src: '/x/' + i, answer: `Artiste ${i} – Titre ${i}`, theme: '', level: 'adulte' })),
     ...extra,
   };
@@ -569,6 +571,92 @@ test('défi « Dessine ou mime » : bonus misé, trouvé ou raté, puis la parti
   clock.advance(60000);
   assert.strictEqual(game.challenge.step, 'done');
   assert.strictEqual(game.players.get(b.id).score, s2);
+});
+
+test('manche Bluff : inventions, vote, points pour la vérité et pour chaque piégé', () => {
+  const { game, clock } = make();
+  const [a, b, c] = ['A', 'B', 'C'].map((n) => game.join({ name: n, level: 'adulte' }));
+  game.setConfig({ rounds: [{ type: 'bluff', count: 1 }] });
+  game.start();
+  until(game, clock, 'question');
+  const q = game.current;
+  assert.throws(() => game.bluffWrite(a.id, q.truth.toUpperCase()), /vraie réponse/);
+  game.bluffWrite(a.id, 'Une invention de A');
+  game.bluffWrite(b.id, 'Une invention de B');
+  game.bluffWrite(c.id, 'une invention de b !'); // identique à celle de B : regroupée
+  clock.advance(1100);
+  assert.strictEqual(q.step, 'vote');
+  const idx = (t) => q.options.findIndex((o) => o.text === t);
+  const truth = q.options.findIndex((o) => o.truth);
+  assert.strictEqual(game.answer(a.id, idx('Une invention de A')).reason, 'own');
+  game.answer(a.id, idx('Une invention de B'));
+  game.answer(b.id, truth);
+  game.answer(c.id, idx('Une invention de A'));
+  clock.advance(1100);
+  assert.strictEqual(game.phase, 'reveal');
+  assert.strictEqual(game.players.get(b.id).score, 1000 + 500, 'B : vérité + a piégé A');
+  assert.strictEqual(game.players.get(c.id).score, 500, 'C coauteur piège A aussi');
+  assert.strictEqual(game.players.get(a.id).score, 500, 'A a piégé C');
+});
+
+test('manche La bombe : passer la bombe en répondant juste, explosion à la fin de la mèche', () => {
+  const { game, clock } = make();
+  const ps = ['A', 'B', 'C'].map((n) => game.join({ name: n, level: 'ado' }));
+  game.setConfig({ rounds: [{ type: 'bombe', count: 1 }] });
+  game.start();
+  until(game, clock, 'question');
+  const q = game.current;
+  const first = q.holder;
+  const notHolder = ps.find((p) => p.id !== first);
+  assert.strictEqual(game.answer(notHolder.id, 0).ok, false);
+  game.answer(first, (q.sub.correct + 1) % q.sub.choices.length);
+  assert.strictEqual(q.holder, first, 'mauvaise réponse : on garde la bombe');
+  game.answer(first, q.sub.correct);
+  assert.notStrictEqual(q.holder, first);
+  assert.strictEqual(game.players.get(first).score, 200);
+  const victim = q.holder;
+  game.players.get(victim).score = 1000;
+  clock.advance(q.fuse);
+  assert.strictEqual(game.phase, 'reveal');
+  assert.strictEqual(q.exploded.id, victim);
+  assert.strictEqual(game.players.get(victim).score, 700);
+});
+
+test('manche famille : réponses secrètes puis « qui a répondu ça ? »', () => {
+  const { game, clock } = make();
+  const ps = ['Papa', 'Maman', 'Léo'].map((n) => game.join({ name: n, level: 'adulte' }));
+  game.setConfig({ rounds: [{ type: 'famille', count: 5 }], familyPrompts: ['Ton plat préféré ?'] });
+  game.start();
+  until(game, clock, 'collect');
+  assert.strictEqual(game.collectView(ps[0].id).prompt, 'Ton plat préféré ?');
+  game.familyAnswer(ps[0].id, 'Les lasagnes');
+  game.familyAnswer(ps[1].id, 'La raclette');
+  game.familyAnswer(ps[2].id, 'Les frites');
+  clock.advance(1300);
+  assert.strictEqual(game.phase, 'question');
+  const q = game.current;
+  assert.match(q.variants.adulte.text, /Qui a répondu « .+ » à « Ton plat préféré \? »/);
+  assert.strictEqual(game.answer(q.author, 0).reason, 'author');
+  const v = q.variants.adulte;
+  assert.strictEqual(v.choices[v.correct], game.players.get(q.author).name);
+  let n = 1;
+  for (let t = 0; t < 400 && game.phase !== 'scores'; t++) { const id = game.current && game.current.id; clock.advance(500); if (game.phase === 'question' && game.current.id !== id) n++; }
+  assert.strictEqual(n, 3, 'autant de questions que de réponses recueillies');
+});
+
+test('manche photo mystère : la photo de l’animateur se joue au buzzer', () => {
+  const { game, clock } = make();
+  const a = game.join({ name: 'A', level: 'adulte' });
+  assert.ok(game.availability().mystere);
+  game.setConfig({ rounds: [{ type: 'mystere', count: 1 }] });
+  game.start();
+  until(game, clock, 'question');
+  assert.strictEqual(game.current.media.src, '/media/mystere/a.jpg');
+  clock.advance(5000);
+  assert.ok(game.buzz(a.id).ok);
+  game.judge(true);
+  assert.strictEqual(game.phase, 'reveal');
+  assert.strictEqual(game.tvView().question.answerLabel, 'La passoire');
 });
 
 console.log(`${count} tests réussis`);

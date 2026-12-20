@@ -164,7 +164,7 @@
     const q = s.question;
     const drawing = s.phase === 'challenge' && s.challenge && s.challenge.mine && s.challenge.mode === 'draw' && s.challenge.step === 'play';
     const key = JSON.stringify([s.phase, s.round && s.round.index, q && q.id, q && q.myAnswer, q && q.buzz && [q.buzz.current, q.buzz.excludedMe], s.me.level, s.me.team, s.mode, drawing ? 0 : s.paused, s.phase === 'scores' || s.phase === 'final' || s.phase === 'bet' ? [s.me.rank, s.me.score] : 0,
-      s.me.jokers, s.me.armedDouble, s.me.betShare, q && [q.removed, q.stealing, q.frozenMe, q.cancelled], s.bonuses, s.announce, s.challengeOffer,
+      s.me.jokers, s.me.armedDouble, s.me.betShare, q && [q.removed, q.stealing, q.frozenMe, q.cancelled], s.bonuses, s.announce, s.challengeOffer, q && q.special && [q.special.step, q.special.myFake, q.special.myVote, q.special.holder, q.special.sub && q.special.sub.id, q.special.exploded], s.collect && s.collect.myAnswer,
       s.challenge && [s.challenge.id, s.challenge.step, s.challenge.mode, s.challenge.result, s.challenge.mine && s.challenge.mode === 'draw' && s.challenge.step === 'play' ? 0 : [s.challenge.buzz, s.paused]]]);
     // Le dessinateur garde sa feuille : on ne met à jour que la ligne d'état.
     if (s.phase === 'challenge' && s.challenge && s.challenge.mine && s.challenge.mode === 'draw' && s.challenge.step === 'play' && $('#pad')) {
@@ -174,7 +174,7 @@
     if (key === renderedKey) return;
     renderedKey = key;
     cancelAnimationFrame(rafId);
-    ({ lobby: viewLobby, intro: viewIntro, bet: viewBet, challenge: viewChallenge, question: viewQuestion, reveal: viewReveal, scores: viewScores, final: viewFinal }[s.phase] || viewLobby)();
+    ({ lobby: viewLobby, intro: viewIntro, bet: viewBet, collect: viewCollect, challenge: viewChallenge, question: viewQuestion, reveal: viewReveal, scores: viewScores, final: viewFinal }[s.phase] || viewLobby)();
   }
 
   // ---------- Jokers ----------
@@ -273,6 +273,10 @@
       images: 'Regarde la télé et choisis la bonne réponse.',
       blindtest: 'Écoute la télé et trouve le morceau.',
       buzzer: 'Buzze en premier, puis réponds à voix haute !',
+      bluff: 'Invente une fausse réponse crédible, puis trouve la vraie parmi celles des autres.',
+      bombe: 'Si tu as la bombe, réponds juste pour la passer avant qu’elle explose !',
+      famille: 'Réponds en secret, puis devine qui a répondu quoi.',
+      mystere: 'L’animateur a pris une photo : buzze dès que tu sais ce que c’est !',
     }[r.type];
     app.innerHTML = `<div class="center">
       <div class="big emoji">${esc(r.icon)}</div>
@@ -322,6 +326,13 @@
       return undefined;
     }
     if (q.buzz) return viewBuzz();
+    if (q.type === 'bluff') return viewBluff();
+    if (q.type === 'bombe') return viewBomb();
+    if (q.type === 'famille' && q.special && q.special.isAuthor) {
+      app.innerHTML = `${head()}<p class="q-text">${esc(q.text)}</p><div class="center"><div class="big emoji">🤫</div><h1>C’est ta réponse !</h1><p class="sub">Ne dis rien et regarde les autres chercher…</p></div>`;
+      timeLoop();
+      return undefined;
+    }
     const answered = q.myAnswer !== null;
     app.innerHTML = `${head()}
       <p class="q-text">${esc(q.text)}</p>
@@ -402,6 +413,14 @@
 
   function viewReveal() {
     const q = state.question;
+    if (q.type === 'bluff' && !q.cancelled) return viewBluffReveal();
+    if (q.type === 'bombe' && !q.cancelled) {
+      const x = q.special.exploded;
+      const me = x && x.id === state.me.id;
+      app.innerHTML = `${head()}<div class="center">${x ? `<div class="verdict ${me ? 'ko' : 'none'}"><span class="emoji">💥</span><b>${me ? 'Boum ! La bombe t’a explosé dans les mains' : `Boum ! Chez ${esc(x.name)}`}</b><small>${me ? `−${fmt(x.loss)} pts` : 'Ouf, ce n’était pas toi !'}</small></div>` : ''}${q.points > 0 ? `<span class="tag">+${fmt(q.points)} pts en passant la bombe</span>` : ''}${extrasHtml()}<p class="sub">Regarde la télé…</p></div>`;
+      $('#time').classList.add('hidden');
+      return;
+    }
     if (q.cancelled) {
       app.innerHTML = `${head()}<div class="center"><div class="big emoji">🚫</div><h1>Question annulée</h1><p class="sub">L’animateur l’a annulée : les points sont remis comme avant.</p></div>`;
       $('#time').classList.add('hidden');
@@ -452,6 +471,105 @@
       <span class="tag">${fmt(state.me.score)} points</span>
       <p class="sub">Merci d’avoir joué ! Reste sur cette page pour la prochaine partie.</p>
     </div>`;
+  }
+
+  // ---------- Manche famille : réponse secrète ----------
+  function viewCollect() {
+    const c = state.collect || {};
+    app.innerHTML = `<div class="center">
+      <div class="big emoji">👨‍👩‍👧</div>
+      <p class="sub">Réponds en secret : les autres devront deviner que c’est toi !</p>
+      <h1>${esc(c.prompt || '')}</h1>
+      <form id="famForm" class="write"><input id="famText" maxlength="60" autocomplete="off" placeholder="Ta réponse" value="${esc(c.myAnswer || '')}" enterkeyhint="send"><button class="btn">${c.myAnswer ? 'Modifier' : 'Envoyer'}</button></form>
+      <div class="status" id="status">${c.myAnswer ? '✅ Réponse enregistrée' : ''}</div>
+      <div class="bar-time" id="time"><i></i></div>
+    </div>`;
+    $('#famForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const text = $('#famText').value.trim();
+      if (!text) return;
+      $('#famText').blur();
+      const r = await Buzzer.emit(socket, 'family', { text });
+      if (!r.ok) Buzzer.toast(r.error || 'Réponse non envoyée');
+    });
+    timeLoop();
+  }
+
+  // ---------- Manche Bluff ----------
+  function viewBluff() {
+    const q = state.question;
+    const b = q.special || {};
+    if (b.step === 'write') {
+      app.innerHTML = `${head()}<p class="q-text">${esc(q.text)}</p>
+        ${b.myFake ? `<div class="center"><div class="big emoji">🃏</div><h1>Bien joué</h1><p class="sub">Ta fausse réponse : <b>${esc(b.myFake)}</b>. On attend les autres…</p></div>` : `<p class="sub">Invente une <b>fausse</b> réponse assez crédible pour piéger les autres :</p>
+        <form id="bluffForm" class="write"><input id="bluffText" maxlength="60" autocomplete="off" placeholder="Ta fausse réponse" enterkeyhint="send"><button class="btn">Envoyer</button></form>`}
+        <div class="status" id="status"></div>`;
+      const f = $('#bluffForm');
+      if (f) f.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const text = $('#bluffText').value.trim();
+        if (!text) return;
+        $('#bluffText').blur();
+        const r = await Buzzer.emit(socket, 'bluff', { text });
+        if (!r.ok) { const st = $('#status'); if (st) st.textContent = '⚠️ ' + (r.error || 'Non envoyé'); }
+      });
+      timeLoop();
+      return;
+    }
+    const voted = b.myVote !== null && b.myVote !== undefined;
+    app.innerHTML = `${head()}<p class="q-text">${esc(q.text)}</p>
+      <p class="sub">${voted ? '✅ Vote enregistré' : 'Laquelle est la vraie réponse ?'}</p>
+      <div class="vote-list ${voted ? 'locked' : ''}" id="votes">${(b.options || []).map((o, i) => `<button type="button" class="vote ${b.myVote === i ? 'mine' : ''}" data-i="${i}" ${o.mine || voted ? 'disabled' : ''}>${esc(o.text)}${o.mine ? ' <small>(ta réponse)</small>' : ''}</button>`).join('')}</div>`;
+    if (!voted) $('#votes').addEventListener('click', async (e) => {
+      const btn = e.target.closest('.vote');
+      if (!btn || btn.disabled) return;
+      $('#votes').classList.add('locked');
+      btn.classList.add('mine');
+      Buzzer.vibrate(40);
+      const r = await Buzzer.emit(socket, 'answer', { choice: Number(btn.dataset.i) });
+      if (!r.ok && r.reason !== 'already') { $('#votes').classList.remove('locked'); btn.classList.remove('mine'); Buzzer.toast('Vote non envoyé, réessaie'); }
+    });
+    timeLoop();
+  }
+
+  function viewBluffReveal() {
+    const q = state.question;
+    const b = q.special || {};
+    const found = b.myVote !== null && b.options && b.options[b.myVote] && b.options[b.myVote].truth;
+    app.innerHTML = `${head()}
+      <div class="verdict ${found ? 'ok' : 'none'}"><span class="emoji">${found ? '🎯' : '🃏'}</span><b>${found ? 'Tu as trouvé la vérité !' : 'La vraie réponse'}</b><small>${esc(b.truth || '')}</small></div>
+      ${b.fooled ? `<div class="verdict ok"><span class="emoji">😈</span><b>Tu as piégé ${b.fooled} joueur${b.fooled > 1 ? 's' : ''} !</b></div>` : ''}
+      ${q.points ? `<span class="tag" style="align-self:center">+${fmt(q.points)} pts</span>` : ''}
+      ${extrasHtml()}${offerHtml()}
+      ${q.info ? `<p class="info">${Buzzer.infoHtml(q.info, q.infoType)}</p>` : ''}`;
+    $('#time').classList.add('hidden');
+  }
+
+  // ---------- Manche La bombe ----------
+  function viewBomb() {
+    const q = state.question;
+    const b = q.special || {};
+    if (!b.mine) {
+      app.innerHTML = `${head()}<div class="center"><div class="big emoji bomb-shake">💣</div><h1>La bombe est chez ${esc(b.holder ? b.holder.name : '…')}</h1><p class="sub">Elle peut exploser à tout moment… Prépare-toi, elle peut arriver chez toi !</p></div>`;
+      $('#time').classList.add('hidden');
+      return;
+    }
+    Buzzer.vibrate([80, 60, 80]);
+    const sub = b.sub || { choices: [] };
+    app.innerHTML = `${head()}<div class="bomb-alert">💣 Tu as la bombe ! Réponds juste pour la passer.</div>
+      <p class="q-text">${esc(sub.text || '')}</p>
+      <div class="choices" id="choices">${sub.choices.map((c, i) => `<button type="button" class="choice choice-${i % 8}" data-i="${i}"><span class="shape"></span><span>${esc(c)}</span></button>`).join('')}</div>`;
+    $('#time').classList.add('hidden');
+    fitChoices();
+    $('#choices').addEventListener('click', async (e) => {
+      const btn = e.target.closest('.choice');
+      if (!btn || $('#choices').classList.contains('locked')) return;
+      $('#choices').classList.add('locked');
+      btn.classList.add('mine');
+      const r = await Buzzer.emit(socket, 'answer', { choice: Number(btn.dataset.i) });
+      if (r.ok && !r.correct) { Buzzer.toast('Raté ! Nouvelle question…', 1200); Buzzer.vibrate(200); }
+      if (!r.ok) $('#choices').classList.remove('locked');
+    });
   }
 
   // ---------- Défi « Dessine ou mime » ----------
@@ -589,11 +707,11 @@
   function timeLoop() {
     cancelAnimationFrame(rafId);
     const step = () => {
-      if (!state || !['question', 'bet', 'challenge'].includes(state.phase)) return;
+      if (!state || !['question', 'bet', 'challenge', 'collect'].includes(state.phase)) return;
       const bar = $('#time');
       const q = state.question;
       const c = state.challenge;
-      const total = state.phase === 'bet' ? 15000 : state.phase === 'challenge' ? (c && c.step === 'play' ? c.duration || 60000 : 20000) : state.questionMs || 20000;
+      const total = state.phase === 'bet' ? 15000 : state.phase === 'collect' ? 45000 : state.phase === 'challenge' ? (c && c.step === 'play' ? c.duration || 60000 : 20000) : state.questionMs || 20000;
       const rem = Buzzer.remainingMs(state);
       if (bar && rem != null) {
         bar.firstElementChild.style.transform = `scaleX(${Math.min(1, rem / total)})`;

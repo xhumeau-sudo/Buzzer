@@ -307,3 +307,28 @@ html[data-bg] .topbar { color: var(--text); }
 #board { display: block; }
 .mime { font-size: 16rem; display: flex; align-items: center; gap: 2rem; animation: pop .7s cubic-bezier(.2, 1.6, .4, 1); }
 .mime span { font-size: 12rem; animation: flicker 1s ease-in-out infinite alternate; }
+
+/* ---------- Manches Bluff, Bombe, Famille ---------- */
+.big-faces .emoji { font-size: 4rem; }
+.bluff { gap: 2.4rem; }
+.bluff-q { font-size: 4.6rem; font-weight: 900; line-height: 1.15; margin: 0; text-align: center; max-width: 80vw; }
+.bluff-q.small { font-size: 3rem; text-align: left; margin: 0 0 1.6rem; }
+.bluff-opts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1.2rem; flex: 1; align-content: start; }
+.bluff-opts.many { grid-template-columns: repeat(3, 1fr); }
+.bopt { background: var(--card); border: 3px solid var(--line); border-radius: 1.6rem; padding: 1.4rem 2rem; display: flex; flex-direction: column; gap: .4rem; animation: pop .4s cubic-bezier(.2, 1.6, .4, 1) both; }
+.bopt b { font-size: 2.8rem; line-height: 1.15; }
+.bopt small { font-size: 1.7rem; color: var(--muted); }
+.bopt .voters .emoji { font-size: 2.4rem; }
+.bopt.truth { border-color: var(--green); background: color-mix(in srgb, var(--green) 22%, var(--card)); }
+.bomb-stage { flex: 1; display: grid; grid-template-columns: 1fr 1.2fr; gap: 3rem; align-items: center; }
+.bomb-holder { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 1rem; }
+.bomb-holder h1 { font-size: 4.4rem; margin: 0; }
+.bomb-big { font-size: 13rem; animation: shake .3s linear infinite; }
+.holder-av { font-size: 6rem; margin-top: -3rem; }
+.chain { font-size: 2.6rem; color: var(--muted); display: flex; gap: .6rem; align-items: center; }
+.bomb-q { background: var(--card); border-radius: 2rem; padding: 2rem 2.4rem; }
+.bomb-q .theme { color: var(--gold); font-weight: 800; font-size: 1.8rem; }
+.bomb-q h2 { font-size: 3rem; margin: .6rem 0 1.6rem; line-height: 1.2; }
+.bomb-q .ans { font-size: 2.2rem; }
+.boom { animation: pop .5s cubic-bezier(.2, 2, .4, 1), shake .2s linear 4; }
+@keyframes shake { 25% { transform: rotate(-6deg); } 75% { transform: rotate(6deg); } }

@@ -175,3 +175,16 @@ html[data-bg] .q-text, html[data-bg] h1:not(.brand), html[data-bg] h2 { text-sha
 .pad-tools button { min-width: 40px; height: 40px; border-radius: 999px; border: 2px solid var(--line); background: var(--card); color: var(--text); font: inherit; font-weight: 700; padding: 0 10px; }
 .pad-tools button[aria-pressed="true"] { outline: 3px solid var(--gold); outline-offset: 2px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+/* ---------- Manches Bluff, Bombe, Famille ---------- */
+.write { display: grid; grid-template-columns: 1fr auto; gap: 8px; width: 100%; }
+.write input { min-width: 0; font: inherit; font-size: 18px; padding: 12px 14px; border-radius: 12px; border: 2px solid var(--line); background: var(--card); color: var(--text); }
+.write .btn { width: auto; padding: 0 18px; }
+.vote-list { display: flex; flex-direction: column; gap: 10px; flex: 1; overflow-y: auto; }
+.vote { text-align: left; font: inherit; font-weight: 800; font-size: 18px; padding: 14px 16px; border-radius: 14px; border: 2px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
+.vote small { color: var(--muted); font-weight: 600; }
+.vote:disabled { opacity: .45; }
+.vote-list.locked .vote.mine { opacity: 1; outline: 3px solid var(--gold); }
+.bomb-alert { background: #e5484d; color: #fff; font-weight: 900; text-align: center; border-radius: 14px; padding: 10px; animation: shine 0.8s ease-in-out infinite; }
+.bomb-shake { display: inline-block; animation: shake .25s linear infinite; }
+@keyframes shake { 25% { transform: rotate(-8deg); } 75% { transform: rotate(8deg); } }

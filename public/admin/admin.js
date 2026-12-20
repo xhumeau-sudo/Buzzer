@@ -13,7 +13,7 @@
   let keys = { game: '', players: '', setup: '' };
   let playing = Buzzer.storage.get('hostPlays') === '1'; // l'animateur joue aussi : on masque les réponses
 
-  const PHASES = { lobby: 'Salle d’attente', intro: 'Annonce de la manche', bet: 'Pari final', challenge: 'Défi « Dessine ou mime »', question: 'Question en cours', reveal: 'Réponse affichée', scores: 'Classement', final: 'Podium final' };
+  const PHASES = { lobby: 'Salle d’attente', intro: 'Annonce de la manche', bet: 'Pari final', collect: 'Réponses secrètes (famille)', challenge: 'Défi « Dessine ou mime »', question: 'Question en cours', reveal: 'Réponse affichée', scores: 'Classement', final: 'Podium final' };
   const DIFFS = [['1', '★ Facile'], ['2', '★★ Moyen'], ['3', '★★★ Difficile'], ['mix', 'Mélangé'], ['prog', 'Progressif']];
   const SOURCES = { blindtest: 'Musique', zoom: 'Zoom mystère', images: 'Photos' };
 
@@ -61,6 +61,7 @@
       difficulty: { ...s.difficulty },
       answerTime: s.answerTime,
       challengeTime: s.challengeTime,
+      familyPrompts: (s.familyPrompts || []).slice(),
       bonuses: { ...(s.bonuses || {}) },
     };
   }
@@ -87,8 +88,11 @@
   function renderGame() {
     const s = state;
     const q = s.question;
-    const key = JSON.stringify([s.phase, s.paused, s.round, q && q.id, q && q.answered.length, q && q.buzz, s.solution, s.players.length, s.players.filter((p) => p.connected).length, s.autoAdvance, s.rounds, s.betting, s.challenge, s.pendingChallenge, s.forceGold, s.tvMessage, q && [q.gold, q.cancelled, q.frozen], playing]);
+    const key = JSON.stringify([s.phase, s.paused, s.round, q && q.id, q && q.answered.length, q && q.buzz, s.solution, s.players.length, s.players.filter((p) => p.connected).length, s.autoAdvance, s.rounds, s.betting, s.collect, q && q.special, s.counts.mystery, s.challenge, s.pendingChallenge, s.forceGold, s.tvMessage, q && [q.gold, q.cancelled, q.frozen], playing]);
     if (key === keys.game) return;
+    const focus = document.activeElement;
+    if (focus && ['INPUT', 'SELECT', 'TEXTAREA'].includes(focus.tagName) && $('#tab-game').contains(focus) && keys.game) return;
+    if ($('#mystFile') && $('#mystFile').files.length) return; // photo choisie, pas encore envoyée
     keys.game = key;
     const el = $('#tab-game');
     const connected = s.players.filter((p) => p.connected).length;
@@ -134,7 +138,8 @@
         html += `<p class="hint">🎨 ${esc(pp ? pp.name : '')} tente un défi (${fmt(s.pendingChallenge.stake)} pts) : il commence à l’étape suivante.</p>`;
       }
       if (s.phase !== 'final' && s.phase !== 'challenge') {
-        const nextLabel = { intro: 'Commencer la manche', bet: 'Fermer les paris', question: 'Afficher la réponse', reveal: 'Question suivante', scores: 'Manche suivante' }[s.phase];
+        const special = q && q.special;
+        const nextLabel = special && special.step === 'write' && s.phase === 'question' ? 'Passer au vote' : q && q.type === 'bombe' && s.phase === 'question' ? 'Faire exploser la bombe' : { intro: 'Commencer la manche', bet: 'Fermer les paris', collect: 'Commencer les questions', question: 'Afficher la réponse', reveal: 'Question suivante', scores: 'Manche suivante' }[s.phase];
         const waitingVerdict = q && q.buzz && q.buzz.current && s.phase === 'question';
         html += `<button class="btn big" data-act="next" ${s.paused || waitingVerdict ? 'disabled' : ''}>⏭ ${nextLabel}</button>
           <div class="grid2">
@@ -153,6 +158,12 @@
         </div></div>`;
       if (s.phase !== 'final') html += powersHtml(s, q);
     }
+    html += `<form class="card" id="mystForm"><h2>📷 Photo mystère</h2>
+      <p class="hint">Prends un objet de la maison en très gros plan : il passera dans une manche « Photo mystère ». ${s.counts.mystery} photo${s.counts.mystery > 1 ? 's' : ''} en réserve.</p>
+      <input type="file" id="mystFile" accept="image/*" capture="environment">
+      <input id="mystAnswer" maxlength="60" placeholder="La réponse (ex. une passoire)" autocomplete="off">
+      <div class="grid2"><button class="btn sm" id="mystSend">Envoyer la photo</button><button type="button" class="btn ghost sm" data-act="mysteryClear" data-confirm="Vider la réserve de photos mystère ?" ${s.counts.mystery ? '' : 'disabled'}>Vider la réserve</button></div>
+      <p class="hint">Ajoute ensuite une manche « 📷 Photo mystère » dans les réglages, ou pendant la partie entre deux manches.</p></form>`;
     html += `<div class="card"><label class="check"><input type="checkbox" id="playing" ${playing ? 'checked' : ''}> Je joue aussi (masquer les bonnes réponses ici)</label>
       <p class="hint">Rejoins la partie avec ton téléphone comme les autres ; cette page ne t’affichera plus les réponses.</p></div>`;
     el.innerHTML = html;
@@ -192,6 +203,29 @@
     else if (type === 'kick') act('kick', { id: b.dataset.id });
     else if (type === 'flag') act('flag', {}).then((ok) => ok && Buzzer.toast('Question signalée : elle ne sera plus posée'));
     else act(type, {});
+  });
+  // Photo réduite dans le navigateur avant l'envoi (plus rapide, et le NAS n'a rien à convertir).
+  async function shrink(file) {
+    const img = await createImageBitmap(file).catch(() => null);
+    if (!img) return file;
+    const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    return new Promise((res) => cv.toBlob((b) => res(b || file), 'image/jpeg', 0.85));
+  }
+  document.addEventListener('submit', async (e) => {
+    if (e.target.id !== 'mystForm') return;
+    e.preventDefault();
+    const f = $('#mystFile').files[0];
+    if (!f) { Buzzer.toast('Choisis ou prends une photo'); return; }
+    $('#mystSend').disabled = true;
+    try {
+      const blob = await shrink(f);
+      const r = await fetch('/api/mystere', { method: 'POST', headers: { 'Content-Type': blob.type || 'image/jpeg', 'x-pin': Buzzer.storage.get('pin') || '', 'x-answer': encodeURIComponent($('#mystAnswer').value.trim()) }, body: blob }).then((x) => x.json());
+      if (r.ok) { Buzzer.toast(`📷 Photo ajoutée (${r.count} en réserve)`); $('#mystFile').value = ''; $('#mystAnswer').value = ''; } else Buzzer.toast(r.error || 'Envoi impossible');
+    } catch { Buzzer.toast('Envoi impossible'); }
+    $('#mystSend').disabled = false;
   });
   document.addEventListener('submit', (e) => {
     if (e.target.id !== 'msgForm') return;
@@ -282,7 +316,7 @@
     if (key === keys.setup) return;
     // On évite de reconstruire le formulaire pendant la saisie.
     const active = document.activeElement;
-    if (active && $('#tab-setup').contains(active) && ['INPUT', 'SELECT'].includes(active.tagName) && keys.setup) return;
+    if (active && $('#tab-setup').contains(active) && ['INPUT', 'SELECT', 'TEXTAREA'].includes(active.tagName) && keys.setup) return;
     keys.setup = key;
     const el = $('#tab-setup');
     const locked = s.phase !== 'lobby' && s.phase !== 'final'; // une partie terminée (podium) ne bloque plus les réglages
@@ -334,6 +368,8 @@
         <p class="hint">Les jokers (double mise, 50/50, vol) : un de chaque par joueur et par partie, utilisés depuis le téléphone.</p>
         <div class="stack">${Object.entries(s.bonusTypes || {}).map(([k, b]) => `<label class="check"><input type="checkbox" data-bonus="${k}" ${d.bonuses[k] ? 'checked' : ''}> <span><b>${b.icon} ${esc(b.label)}</b><br><small class="hint">${esc(b.hint)}</small></span></label>`).join('')}</div>
 
+        <label class="field">Manche famille : les questions secrètes (une par ligne)<textarea id="famPrompts" rows="6">${esc(d.familyPrompts.join('\n'))}</textarea></label>
+        <p class="hint">Chaque joueur en reçoit une au hasard et y répond en secret ; les autres devinent ensuite qui a répondu quoi.</p>
         <label class="field">Défi « Dessine ou mime » : temps pour faire deviner<select id="challengeTime">${[30, 45, 60, 90].map((n) => `<option value="${n}" ${n === d.challengeTime ? 'selected' : ''}>${n} secondes</option>`).join('')}</select></label>
 
         <h2 style="margin-top:8px">Nombre de propositions</h2>
@@ -438,6 +474,7 @@
     else if (t.dataset.diff) { draft.difficulty[t.dataset.diff] = t.value; t.blur(); touch(); }
     else if (t.id === 'answerTime') { draft.answerTime = Number(t.value); t.blur(); touch(); }
     else if (t.id === 'challengeTime') { draft.challengeTime = Number(t.value); t.blur(); touch(); }
+    else if (t.id === 'famPrompts') { draft.familyPrompts = t.value.split('\n').map((x) => x.trim()).filter(Boolean); t.blur(); touch(); }
     else if (t.dataset.choices) { draft.choiceCounts[t.dataset.choices] = Number(t.value); t.blur(); touch(); }
     else if (t.dataset.delay) { draft.buzzDelays[t.dataset.delay] = Number(t.value); t.blur(); touch(); }
     else if (t.dataset.bonus) { draft.bonuses[t.dataset.bonus] = t.checked; t.blur(); touch(); }

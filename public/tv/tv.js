@@ -123,7 +123,8 @@
       s.phase === 'bet' ? s.betting : null,
       s.announce,
       s.challenge && [s.challenge.id, s.challenge.step, s.challenge.mode, s.challenge.buzz, s.challenge.result],
-      q ? [q.cancelled, q.frozen, q.gold] : null,
+      q ? [q.cancelled, q.frozen, q.gold, q.special] : null,
+      s.phase === 'collect' ? s.collect : null,
     ]);
   }
 
@@ -132,8 +133,8 @@
     if (k === renderedKey) return;
     const sameQuestion = state.question && renderedKey && JSON.parse(renderedKey)[3] === state.question.id && JSON.parse(renderedKey)[0] === state.phase;
     renderedKey = k;
-    if (sameQuestion && state.phase === 'question') { updateQuestionLive(); return; }
-    const screens = { lobby: renderLobby, intro: renderIntro, bet: renderBet, challenge: renderChallenge, question: renderQuestion, reveal: renderQuestion, scores: renderScores, final: renderFinal };
+    if (sameQuestion && state.phase === 'question' && !['bluff', 'bombe'].includes(state.question.type)) { updateQuestionLive(); return; }
+    const screens = { lobby: renderLobby, intro: renderIntro, bet: renderBet, collect: renderCollect, challenge: renderChallenge, question: renderQuestion, reveal: renderQuestion, scores: renderScores, final: renderFinal };
     stage.innerHTML = '';
     const el = document.createElement('section');
     el.className = 'screen';
@@ -175,6 +176,68 @@
     });
     stage.appendChild(box);
     if (fire.length) setTimeout(() => Buzzer.sfx.fire(), 400);
+  }
+
+  // ---------- Manches Bluff, Bombe, Famille ----------
+  function faces(ids) {
+    const byId = new Map(state.ranking.players.map((p) => [p.id, p]));
+    return ids.map((id) => byId.get(id)).filter(Boolean).map((p) => `<span class="emoji" title="${esc(p.name)}">${esc(p.avatar)}</span>`).join('');
+  }
+
+  function renderCollect(el) {
+    const c = state.collect || { answered: [], total: 0 };
+    el.innerHTML = `${topbar(`<span class="pill">${c.answered.length}/${c.total} ont répondu</span>${timerHtml()}`)}
+      <div class="center"><div class="round-icon emoji">🤫</div><h1 class="round-title">Répondez en secret</h1>
+      <div class="round-count">Chacun a reçu une question sur son téléphone. Ensuite… il faudra deviner qui a répondu quoi !</div>
+      <div class="answered big-faces">${faces(c.answered)}</div></div>`;
+  }
+
+  function renderBluff(el, head, reveal) {
+    const q = state.question;
+    const b = q.special || {};
+    const v = q.variants[Object.keys(q.variants)[0]];
+    if (b.step === 'write' && !reveal) {
+      el.innerHTML = `${head}<div class="q-wrap"><div class="center bluff">
+        <div class="pill">🃏 Inventez une fausse réponse sur votre téléphone</div>
+        <h1 class="bluff-q">${esc(v.text)}</h1>
+        <div class="answered"><span class="lbl">${b.writers.length} invention${b.writers.length > 1 ? 's' : ''}</span>${faces(b.writers)}</div></div></div>`;
+      return;
+    }
+    const opts = b.options || [];
+    el.innerHTML = `${head}<div class="q-wrap"><h1 class="bluff-q small">${esc(v.text)}</h1>
+      <div class="bluff-opts ${opts.length > 6 ? 'many' : ''}">${opts.map((o) => `<div class="bopt ${reveal && o.truth ? 'truth' : ''}">
+        <b>${esc(o.text)}</b>
+        ${reveal ? `<small>${o.truth ? '✅ La vraie réponse' : `🃏 Inventé par ${o.authors.length ? o.authors.map((a) => esc(a.avatar) + ' ' + esc(a.name)).join(', ') : 'le jeu'}`}</small>
+          <span class="voters">${o.voters.map((x) => `<span class="emoji" title="${esc(x.name)}">${esc(x.avatar)}</span>`).join('')}</span>` : ''}
+      </div>`).join('')}</div>
+      ${reveal ? (v.info ? `<div class="info">${Buzzer.infoHtml(v.info, v.infoType)}</div>` : '') : `<div class="answered"><span class="lbl">${b.voters.length} vote${b.voters.length > 1 ? 's' : ''}</span>${faces(b.voters)}</div>`}</div>`;
+  }
+
+  let bombTick = null;
+  function renderBomb(el, reveal) {
+    const q = state.question;
+    const b = q.special || {};
+    clearInterval(bombTick);
+    if (reveal) {
+      const x = b.exploded;
+      el.innerHTML = `${topbar()}<div class="center"><div class="round-icon emoji boom">💥</div>
+        <h1 class="round-title">${x ? `Boum ! Chez ${esc(x.name)} ${esc(x.avatar)}` : 'La bombe est désamorcée'}</h1>
+        <div class="round-count">${x && x.loss ? `${esc(x.name)} perd ${fmt(x.loss)} points · ` : ''}${b.passes} passe${b.passes > 1 ? 's' : ''} réussie${b.passes > 1 ? 's' : ''}</div></div>`;
+      Buzzer.beep(80, 0.8, 'sawtooth', 0.3);
+      return;
+    }
+    const h = b.holder || {};
+    const sub = b.sub || { choices: [] };
+    el.innerHTML = `${topbar(`<span class="pill">💣 ${b.passes} passe${b.passes > 1 ? 's' : ''}</span>`)}
+      <div class="bomb-stage">
+        <div class="bomb-holder"><div class="emoji bomb-big">💣</div><div class="emoji holder-av">${esc(h.avatar || '')}</div><h1>${esc(h.name || '')} a la bombe !</h1>
+          <div class="chain">${(b.chain || []).map((p) => `<span class="emoji" title="${esc(p.name)}">${esc(p.avatar)}</span>`).join('<span class="arrow">→</span>')}</div></div>
+        <div class="bomb-q"><div class="theme">${esc(sub.theme || '')}</div><h2>${esc(sub.text || '')}</h2>
+          <div class="answers two">${sub.choices.map((c, i) => `<div class="ans choice-${i % 8}"><span class="shape"></span><span>${esc(c)}</span></div>`).join('')}</div></div>
+      </div>`;
+    // Tic-tac de plus en plus inquiétant (la mèche reste secrète).
+    let n = 0;
+    bombTick = setInterval(() => { if (state.phase !== 'question' || !state.question || state.question.type !== 'bombe') { clearInterval(bombTick); return; } if (!state.paused) Buzzer.beep(n++ % 2 ? 900 : 700, 0.05, 'square', 0.06); }, 500);
   }
 
   // ---------- Message de l'animateur ----------
@@ -331,6 +394,10 @@
       images: 'La photo se dévoile petit à petit',
       blindtest: 'Écoutez bien… et trouvez le morceau',
       buzzer: 'Le premier qui buzze répond à voix haute !',
+      bluff: 'Inventez une fausse réponse, puis trouvez la vraie !',
+      bombe: 'Réponds juste pour passer la bombe avant qu’elle explose',
+      famille: 'Répondez en secret, puis devinez qui a répondu quoi',
+      mystere: 'L’animateur a pris une photo : qui reconnaît l’objet ?',
     }[r.type];
     el.innerHTML = `${topbar()}
       <div class="center">
@@ -383,6 +450,8 @@
     }
     const head = topbar(`${bonusPills()}<span class="pill">Question ${r.question}/${r.count}</span>${reveal ? '' : timerHtml()}`);
     if (q.media) return renderMediaQuestion(el, head, reveal);
+    if (q.type === 'bluff') return renderBluff(el, head, reveal);
+    if (q.type === 'bombe') return renderBomb(el, reveal);
 
     const levels = LEVEL_ORDER.filter((lv) => q.variants[lv]);
     const cols = levels.map((lv) => {

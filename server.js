@@ -17,7 +17,7 @@ const PORT = parseInt(process.env.PORT, 10) || 8090;
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 
-for (const sub of ['', 'questions', 'images', 'blindtest', 'fonds']) fs.mkdirSync(path.join(DATA_DIR, sub), { recursive: true });
+for (const sub of ['', 'questions', 'images', 'blindtest', 'fonds', 'mystere']) fs.mkdirSync(path.join(DATA_DIR, sub), { recursive: true });
 
 // ---------- Réglages (code animateur, Wi-Fi invités) ----------
 function loadSettings() {
@@ -38,7 +38,7 @@ function saveSettings() {
 saveSettings();
 
 // ---------- Contenu ----------
-const library = { questions: [], zoom: [], images: [], blindtest: [], defis: [] };
+const library = { questions: [], zoom: [], images: [], blindtest: [], defis: [], bluff: [], mystery: [] };
 const deezer = new Deezer({ dataDir: DATA_DIR });
 let deezerTracks = [];
 
@@ -52,6 +52,8 @@ function reloadContent() {
   library.questions = content.loadQuestions(DATA_DIR);
   library.zoom = content.loadZoom();
   library.defis = content.loadDefis(DATA_DIR);
+  library.bluff = content.loadBluff(DATA_DIR);
+  library.mystery = content.loadMystery(DATA_DIR);
   library.images = content.loadImages(DATA_DIR);
   library.blindtest = [...content.loadLocalTracks(DATA_DIR), ...deezerTracks];
   for (const k of Object.keys(library)) library[k] = library[k].filter((x) => !flagged.has(x.id));
@@ -113,6 +115,29 @@ app.get('/static/socket.io.min.js', (req, res) => res.sendFile(path.join(__dirna
 
 app.use('/media/images', express.static(path.join(DATA_DIR, 'images'), { maxAge: '1d', dotfiles: 'ignore' }));
 app.use('/media/fonds', express.static(path.join(DATA_DIR, 'fonds'), { maxAge: '1d', dotfiles: 'ignore' }));
+app.use('/media/mystere', express.static(path.join(DATA_DIR, 'mystere'), { maxAge: '1d', dotfiles: 'ignore' }));
+// Photo mystère prise par l'animateur depuis son téléphone (déjà réduite par la page).
+const MYSTERY_META = path.join(DATA_DIR, 'mystere', 'mystere.json');
+function readMysteryMeta() { try { const m = JSON.parse(fs.readFileSync(MYSTERY_META, 'utf8')); return Array.isArray(m) ? m : []; } catch { return []; } }
+app.post('/api/mystere', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '8mb' }), (req, res) => {
+  if (!isAdminPin(String(req.get('x-pin') || ''))) return res.status(403).json({ error: 'Code animateur incorrect.' });
+  if (!Buffer.isBuffer(req.body) || req.body.length < 100) return res.status(400).json({ error: 'Image manquante.' });
+  const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[req.get('content-type')] || 'jpg';
+  const file = `photo-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`;
+  let answer = '';
+  try { answer = decodeURIComponent(String(req.get('x-answer') || '')).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60); } catch { /* réponse illisible : on s'en passe */ }
+  try {
+    fs.writeFileSync(path.join(DATA_DIR, 'mystere', file), req.body);
+    const meta = readMysteryMeta();
+    meta.push({ file, answer, at: Date.now() });
+    fs.writeFileSync(MYSTERY_META, JSON.stringify(meta, null, 1));
+  } catch (e) {
+    return res.status(500).json({ error: 'Photo non enregistrée : ' + e.message });
+  }
+  library.mystery = content.loadMystery(DATA_DIR);
+  game.changed('config');
+  return res.json({ ok: true, count: library.mystery.length });
+});
 app.use('/media/blindtest', express.static(path.join(DATA_DIR, 'blindtest'), { maxAge: '1d', dotfiles: 'ignore' }));
 app.get('/media/deezer/:id', async (req, res) => {
   if (!/^\d+$/.test(req.params.id)) return res.status(400).end();
@@ -256,6 +281,12 @@ const ADMIN_ACTIONS = {
   challenge: (d) => game.hostChallenge(d.id),
   challengeJudge: (d) => game.judgeChallenge(!!d.ok),
   challengeStop: () => game.stopChallenge(),
+  // Photos mystère déjà jouées : on les retire de la liste (les fichiers restent sur le NAS).
+  mysteryClear: () => {
+    try { fs.writeFileSync(MYSTERY_META, '[]'); } catch (e) { throw new Error('Impossible : ' + e.message); }
+    library.mystery = [];
+    game.changed('config');
+  },
   kick: (d) => game.kick(d.id),
   reload: () => { reloadContent(); resolveDeezer(); scheduleBroadcast(); },
   wifi: (d) => {
@@ -342,6 +373,8 @@ io.on('connection', (socket) => {
     if (!socket.data.playerId) throw new Error('Rejoins d’abord la partie.');
     game.placeBet(socket.data.playerId, share);
   }));
+  socket.on('bluff', ({ text } = {}, cb) => reply(cb, () => game.bluffWrite(socket.data.playerId, text)));
+  socket.on('family', ({ text } = {}, cb) => reply(cb, () => game.familyAnswer(socket.data.playerId, text)));
   socket.on('challengeAccept', (_, cb) => reply(cb, () => game.acceptChallenge(socket.data.playerId)));
   socket.on('challengeMode', ({ mode } = {}, cb) => reply(cb, () => game.chooseChallengeMode(socket.data.playerId, mode)));
   socket.on('challengeBuzz', (_, cb) => { const r = game.challengeBuzz(socket.data.playerId); if (typeof cb === 'function') cb(r); });
