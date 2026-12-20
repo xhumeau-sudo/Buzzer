@@ -134,6 +134,15 @@
     reveal: () => { B.beep(784, 0.15, 'triangle', 0.2); B.beep(1047, 0.3, 'triangle', 0.2, 0.12); },
     fanfare: () => [523, 659, 784, 1047, 784, 1047].forEach((f, i) => B.beep(f, 0.22, 'triangle', 0.2, i * 0.14)),
     join: () => B.beep(1200, 0.08, 'sine', 0.08),
+    gold: () => [1319, 1568, 2093].forEach((f, i) => B.beep(f, 0.18, 'triangle', 0.15, i * 0.09)),
+    fire: () => { B.beep(196, 0.5, 'sawtooth', 0.12); [392, 523, 659, 784].forEach((f, i) => B.beep(f, 0.16, 'square', 0.08, 0.1 + i * 0.08)); },
+    drumroll: () => { for (let i = 0; i < 16; i++) B.beep(140 + (i % 2) * 20, 0.06, 'triangle', 0.05 + i * 0.006, i * 0.11); },
+    coins: () => [988, 1319, 988, 1319, 1568].forEach((f, i) => B.beep(f, 0.09, 'square', 0.06, i * 0.07)),
+    whoosh: () => [300, 450, 650, 900].forEach((f, i) => B.beep(f, 0.08, 'sine', 0.06, i * 0.03)),
+    sneak: () => [330, 311, 294, 277].forEach((f, i) => B.beep(f, 0.2, 'triangle', 0.12, i * 0.18)),
+    down: () => [523, 440, 349, 262].forEach((f, i) => B.beep(f, 0.18, 'sawtooth', 0.08, i * 0.12)),
+    freeze: () => [2093, 1760, 2349, 1976, 2637].forEach((f, i) => B.beep(f, 0.12, 'sine', 0.07, i * 0.06)),
+    alarm: () => [0, 1, 2, 3].forEach((i) => { B.beep(880, 0.15, 'square', 0.1, i * 0.3); B.beep(660, 0.15, 'square', 0.1, i * 0.3 + 0.15); }),
   };
 
   B.vibrate = (p) => { try { if (navigator.vibrate) navigator.vibrate(p); } catch { /* non pris en charge */ } };

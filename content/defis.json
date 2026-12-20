@@ -1,0 +1,28 @@
+{
+  "_lisezmoi": "Mots du défi « Dessine ou mime », par niveau : [mot à faire deviner, catégorie]. Tu peux en ajouter dans data/defis.json, avec le même format.",
+  "enfant": [
+    ["Un chat", "Animal"], ["Un éléphant", "Animal"], ["Un serpent", "Animal"], ["Un lapin", "Animal"], ["Un kangourou", "Animal"], ["Un pingouin", "Animal"], ["Une girafe", "Animal"], ["Un singe", "Animal"],
+    ["Le Père Noël", "Personnage"], ["Une sorcière", "Personnage"], ["Un pirate", "Personnage"], ["Un fantôme", "Personnage"], ["Un robot", "Personnage"], ["Une princesse", "Personnage"],
+    ["Un bonhomme de neige", "Objet"], ["Un parapluie", "Objet"], ["Une fusée", "Objet"], ["Un sapin de Noël", "Objet"], ["Une glace", "Objet"], ["Un cadeau", "Objet"], ["Une maison", "Objet"], ["Un vélo", "Objet"],
+    ["Se brosser les dents", "Action"], ["Faire du ski", "Action"], ["Nager", "Action"], ["Dormir", "Action"], ["Faire un gâteau", "Action"], ["Jouer au foot", "Action"], ["Se laver les mains", "Action"],
+    ["Un pompier", "Métier"], ["Un docteur", "Métier"], ["Un boulanger", "Métier"], ["Un astronaute", "Métier"],
+    ["La Reine des neiges", "Dessin animé"], ["Le Roi Lion", "Dessin animé"], ["Pinocchio", "Dessin animé"], ["Spider-Man", "Héros"], ["Superman", "Héros"]
+  ],
+  "ado": [
+    ["Un selfie", "Action"], ["Faire un TikTok", "Action"], ["Jouer à la console", "Action"], ["Faire du skate", "Action"], ["Rater son bus", "Action"], ["Passer le bac", "Action"], ["Faire la grasse matinée", "Action"],
+    ["Harry Potter", "Film"], ["Star Wars", "Film"], ["Titanic", "Film"], ["Jurassic Park", "Film"], ["Le Seigneur des anneaux", "Film"], ["Avatar", "Film"], ["Les Minions", "Film"],
+    ["Un youtubeur", "Métier"], ["Un DJ", "Métier"], ["Un chirurgien", "Métier"], ["Un photographe", "Métier"], ["Un plongeur", "Métier"],
+    ["La tour Eiffel", "Lieu"], ["Les pyramides", "Lieu"], ["Un parc d'attractions", "Lieu"], ["Une boîte de nuit", "Lieu"],
+    ["Un casque audio", "Objet"], ["Un smartphone", "Objet"], ["Une trottinette", "Objet"], ["Un appareil dentaire", "Objet"],
+    ["Avoir la tête dans les nuages", "Expression"], ["Poser un lapin", "Expression"], ["Avoir un poil dans la main", "Expression"], ["Tomber dans les pommes", "Expression"], ["Coûter les yeux de la tête", "Expression"],
+    ["Mbappé", "Personnalité"], ["Napoléon", "Personnalité"], ["Mario", "Jeu vidéo"], ["Pac-Man", "Jeu vidéo"], ["Tetris", "Jeu vidéo"], ["Fortnite", "Jeu vidéo"]
+  ],
+  "adulte": [
+    ["Être dans la lune", "Expression"], ["Mettre les pieds dans le plat", "Expression"], ["Avoir le cœur sur la main", "Expression"], ["Casser les pieds", "Expression"], ["Être une poule mouillée", "Expression"], ["Chercher midi à quatorze heures", "Expression"], ["Avoir un chat dans la gorge", "Expression"], ["Se mettre sur son trente-et-un", "Expression"], ["Raconter des salades", "Expression"], ["Tirer les vers du nez", "Expression"],
+    ["Victor Hugo", "Auteur"], ["Molière", "Auteur"], ["Jules Verne", "Auteur"], ["Shakespeare", "Auteur"], ["Agatha Christie", "Auteur"],
+    ["Les Bronzés font du ski", "Film"], ["Le Père Noël est une ordure", "Film"], ["Les Visiteurs", "Film"], ["Bienvenue chez les Ch'tis", "Film"], ["Les Dents de la mer", "Film"], ["Le Parrain", "Film"], ["Retour vers le futur", "Film"], ["Astérix et Obélix", "Film"],
+    ["Un notaire", "Métier"], ["Un chef d'orchestre", "Métier"], ["Un cascadeur", "Métier"], ["Un apiculteur", "Métier"], ["Un contrôleur fiscal", "Métier"],
+    ["Faire ses impôts", "Action"], ["Monter un meuble en kit", "Action"], ["Chercher ses clés", "Action"], ["Rater une marche", "Action"], ["Faire un créneau", "Action"], ["Ouvrir une huître", "Action"],
+    ["Charlie Chaplin", "Personnalité"], ["Louis XIV", "Personnalité"], ["Johnny Hallyday", "Personnalité"], ["Marilyn Monroe", "Personnalité"], ["Le Mont-Saint-Michel", "Lieu"], ["La Joconde", "Œuvre"]
+  ]
+}

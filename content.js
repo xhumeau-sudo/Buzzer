@@ -152,4 +152,55 @@ function loadPlaylist() {
   return data.tracks.map(([artist, title, level, theme]) => ({ artist, title, level: levelOf(level), theme: theme || '' }));
 }
 
-module.exports = { loadBackgrounds, loadQuestions, loadZoom, loadImages, loadLocalTracks, loadPlaylist, labelFromFile, normalizeQuestion };
+// Mots du défi « Dessine ou mime » : ceux fournis, plus ceux ajoutés dans data/defis.json.
+function loadDefis(dataDir) {
+  const out = [];
+  const add = (obj, src) => {
+    for (const level of ['enfant', 'ado', 'adulte']) {
+      const list = Array.isArray(obj && obj[level]) ? obj[level] : [];
+      list.forEach((w, i) => {
+        const word = String(Array.isArray(w) ? w[0] : (w && w.word) || w || '').trim().slice(0, 60);
+        if (!word) return;
+        const cat = String(Array.isArray(w) ? w[1] || '' : (w && w.cat) || '').trim().slice(0, 30);
+        out.push({ id: `defi-${src}-${level}-${i}`, level, word, cat });
+      });
+    }
+  };
+  add(readJson(path.join(__dirname, 'content', 'defis.json'), {}), 'base');
+  if (dataDir) add(readJson(path.join(dataDir, 'defis.json'), {}), 'perso');
+  return out;
+}
+
+// Questions de la manche Bluff : fournies, plus data/bluff.json.
+function loadBluff(dataDir) {
+  const out = [];
+  const add = (obj, src) => {
+    const list = Array.isArray(obj) ? obj : Array.isArray(obj && obj.questions) ? obj.questions : [];
+    list.forEach((x, i) => {
+      const q = String((x && x.q) || '').trim().slice(0, 200);
+      const answer = String((x && x.answer) || '').trim().slice(0, 60);
+      if (!q || !answer) return;
+      out.push({ id: `bluff-${src}-${i}`, q, answer, theme: String(x.theme || '').slice(0, 40), info: String(x.info || '').slice(0, 300), infoType: 'saviez-vous' });
+    });
+  };
+  add(readJson(path.join(__dirname, 'content', 'bluff.json'), {}), 'base');
+  if (dataDir) add(readJson(path.join(dataDir, 'bluff.json'), {}), 'perso');
+  return out;
+}
+
+// Photos mystère prises par l'animateur (data/mystere, avec leur réponse dans mystere.json).
+function loadMystery(dataDir) {
+  const meta = readJson(path.join(dataDir, 'mystere', 'mystere.json'), []);
+  return (Array.isArray(meta) ? meta : []).filter((m) => m && /^[\w-]+\.(jpe?g|png|webp)$/i.test(m.file) && fs.existsSync(path.join(dataDir, 'mystere', m.file)))
+    .map((m) => ({
+      id: 'myst-' + m.file,
+      file: m.file,
+      src: '/media/mystere/' + encodeURIComponent(m.file),
+      wide: m.wide && /^[\w-]+\.(jpe?g|png|webp)$/i.test(m.wide) && fs.existsSync(path.join(dataDir, 'mystere', m.wide)) ? '/media/mystere/' + encodeURIComponent(m.wide) : null,
+      answer: String(m.answer || '').slice(0, 60),
+      decoys: Array.isArray(m.decoys) ? m.decoys.map((d) => String(d).slice(0, 45)).filter(Boolean).slice(0, 7) : [],
+      at: m.at || 0,
+    }));
+}
+
+module.exports = { loadBluff, loadMystery, loadDefis, loadBackgrounds, loadQuestions, loadZoom, loadImages, loadLocalTracks, loadPlaylist, labelFromFile, normalizeQuestion };

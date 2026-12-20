@@ -36,6 +36,9 @@ function lib(extra = {}) {
     questions: content.loadQuestions(DATA),
     zoom: content.loadZoom(),
     images: [],
+    defis: content.loadDefis(),
+    bluff: content.loadBluff(),
+    mystery: [{ id: 'myst-a', src: '/media/mystere/a.jpg', answer: 'La passoire' }],
     blindtest: Array.from({ length: 12 }, (_, i) => ({ id: 't' + i, src: '/x/' + i, answer: `Artiste ${i} – Titre ${i}`, theme: '', level: 'adulte' })),
     ...extra,
   };
@@ -44,6 +47,8 @@ function make(opts = {}) {
   const clock = fakeClock();
   const game = new Game({ content: lib(opts.content), timers: clock.timers, now: clock.now });
   game.difficulty = { enfant: 1, ado: 1, adulte: 1 }; // les tests de points supposent des questions faciles
+  // Les bonus sont testés à part : ici on les coupe pour garder des points prévisibles.
+  for (const k of Object.keys(game.bonuses)) game.bonuses[k] = !!(opts.bonuses && opts.bonuses.includes(k));
   return { game, clock };
 }
 
@@ -171,7 +176,8 @@ test('difficulté : réglable par niveau, points ×1,5 et ×2, repli sur la plus
   const { game, clock } = make();
   const k = game.join({ name: 'K', level: 'enfant' });
   const a = game.join({ name: 'A', level: 'adulte' });
-  game.setConfig({ rounds: [{ type: 'culture', count: 40, theme: '' }], autoAdvance: false, difficulty: { enfant: 2, adulte: 3 }, answerTime: 10 });
+  game.setConfig({ rounds: [{ type: 'culture', count: 30, theme: '' }], autoAdvance: false, difficulty: { enfant: 2, adulte: 3 }, answerTime: 10 });
+  game.rounds[0].count = 10000; // assez pour épuiser le stock « difficile »
   assert.strictEqual(game.difficulty.ado, 1, 'un niveau non précisé garde son réglage');
   game.start();
   clock.advance(5000);
@@ -351,6 +357,398 @@ test('un joueur qui se déconnecte ne bloque pas la question', () => {
   game.disconnect(b.id);
   clock.advance(1300);
   assert.strictEqual(game.phase, 'reveal');
+});
+
+// Répond juste (ou faux) pour un joueur sur la question en cours.
+function reply(game, id, good) {
+  const p = game.players.get(id);
+  const v = game.current.variants[p.level];
+  const removed = game.current.fifty[id] || [];
+  const wrong = v.choices.map((_, i) => i).find((i) => i !== v.correct && !removed.includes(i));
+  return game.answer(id, good ? v.correct : wrong);
+}
+// Avance l'horloge jusqu'à la phase voulue (au dixième de seconde près).
+function until(game, clock, phase, max = 120000) {
+  for (let t = 0; t < max && game.phase !== phase; t += 100) clock.advance(100);
+  assert.strictEqual(game.phase, phase);
+}
+
+test('bonus : question en or ×2 et finale ×3', () => {
+  const { game, clock } = make({ bonuses: ['gold', 'finale'] });
+  const a = game.join({ name: 'A', level: 'adulte' });
+  game.setConfig({ rounds: [{ type: 'culture', count: 3 }, { type: 'culture', count: 1 }] });
+  game.start();
+  assert.strictEqual(game.goldIdx.size, 1, 'une question en or dans une manche de 3');
+  const goldAt = [...game.goldIdx][0];
+  clock.advance(5000);
+  const pts = [];
+  for (let i = 0; i < 3; i++) {
+    assert.strictEqual(game.current.gold, i === goldAt);
+    const before = game.players.get(a.id).score;
+    reply(game, a.id, true);
+    pts.push(game.players.get(a.id).score - before);
+    clock.advance(1300);
+    if (i < 2) until(game, clock, 'question');
+  }
+  assert.ok(pts[goldAt] > 1950, 'question en or : ' + pts);
+  assert.ok(pts.filter((x, i) => i !== goldAt).every((x) => x > 975 && x <= 1000), 'autres : ' + pts);
+  until(game, clock, 'question');
+  assert.ok(game.current.finale);
+  const before = game.players.get(a.id).score;
+  reply(game, a.id, true);
+  const got = game.players.get(a.id).score - before;
+  assert.ok(got > 2900 && got <= 6000, 'finale ×3 : ' + got);
+});
+
+test('bonus : série en feu (+100 à 3, +250 à 5), remise à zéro sur une erreur', () => {
+  const { game, clock } = make({ bonuses: ['streak'] });
+  const a = game.join({ name: 'Léa', level: 'adulte' });
+  game.setConfig({ rounds: [{ type: 'culture', count: 7 }] });
+  game.start();
+  clock.advance(5000);
+  const extra = [];
+  for (let i = 0; i < 7; i++) {
+    reply(game, a.id, i !== 5);
+    clock.advance(1300);
+    extra.push((game.current.extras[a.id] || []).reduce((n, e) => n + e.pts, 0));
+    if (i === 2) assert.strictEqual(game.current.events[0].type, 'fire');
+    if (i < 6) until(game, clock, 'question');
+  }
+  assert.deepStrictEqual(extra, [0, 0, 100, 0, 250, 0, 0]);
+  assert.strictEqual(game.players.get(a.id).streak, 1);
+});
+
+test('jokers : double mise, 50/50 et vol', () => {
+  const { game, clock } = make({ bonuses: ['double', 'fifty', 'steal'] });
+  const a = game.join({ name: 'A', level: 'adulte' });
+  const b = game.join({ name: 'B', level: 'adulte' });
+  game.setConfig({ rounds: [{ type: 'culture', count: 4 }] });
+  game.start();
+  // Double mise armée pendant l'annonce : réponse juste ×2.
+  game.useJoker(a.id, 'double');
+  game.useJoker(a.id, 'double'); // second appui : on se ravise
+  assert.strictEqual(game.players.get(a.id).armedDouble, false);
+  game.useJoker(a.id, 'double');
+  clock.advance(5000);
+  assert.ok(game.current.doubles.has(a.id));
+  assert.throws(() => game.useJoker(b.id, 'double'), /avant de voir/);
+  reply(game, a.id, true);
+  reply(game, b.id, false);
+  assert.ok(game.players.get(a.id).score > 1950);
+  clock.advance(1300);
+  until(game, clock, 'question');
+  // 50/50 : la moitié des mauvaises réponses disparaît, et on ne peut plus les choisir.
+  game.useJoker(b.id, 'fifty');
+  const removed = game.current.fifty[b.id];
+  const v = game.current.variants.adulte;
+  assert.strictEqual(removed.length, Math.min(Math.ceil((v.choices.length - 1) / 2), v.choices.length - 2));
+  assert.ok(!removed.includes(v.correct));
+  assert.strictEqual(game.answer(b.id, removed[0]).ok, false);
+  assert.throws(() => game.useJoker(b.id, 'fifty'), /déjà utilisé/);
+  // Vol : B répond juste et prend 200 points à A, juste devant lui.
+  game.useJoker(b.id, 'steal');
+  reply(game, b.id, true);
+  reply(game, a.id, false);
+  const sa = game.players.get(a.id).score;
+  const sbBefore = game.players.get(b.id).score;
+  clock.advance(1300);
+  assert.strictEqual(game.players.get(a.id).score, sa - 200);
+  assert.strictEqual(game.players.get(b.id).score, sbBefore + 200);
+  assert.strictEqual(game.current.events[0].type, 'steal');
+  // Double mise ratée : −300 (B a encore la sienne).
+  game.useJoker(b.id, 'double');
+  until(game, clock, 'question');
+  assert.ok(game.current.doubles.has(b.id));
+  const sb = game.players.get(b.id).score;
+  reply(game, b.id, false);
+  reply(game, a.id, false);
+  clock.advance(1300);
+  assert.strictEqual(game.players.get(b.id).score, sb - 300);
+});
+
+test('bonus : remontada à mi-partie et pari final', () => {
+  const { game, clock } = make({ bonuses: ['remontada', 'bet', 'double'] });
+  const ps = ['A', 'B', 'C', 'D'].map((n) => game.join({ name: n, level: 'adulte' }));
+  game.setConfig({ rounds: [{ type: 'culture', count: 1 }, { type: 'culture', count: 2 }] });
+  game.start();
+  clock.advance(5000);
+  reply(game, ps[0].id, true);
+  for (const p of ps.slice(1)) reply(game, p.id, false);
+  clock.advance(1300);
+  until(game, clock, 'intro');
+  assert.strictEqual(game.announce.type, 'remontada');
+  assert.deepStrictEqual(game.announce.players.map((p) => p.name).sort(), ['B', 'C', 'D']);
+  assert.strictEqual(game.players.get(ps[1].id).jokers.double, 2);
+  until(game, clock, 'question');
+  for (const p of ps) reply(game, p.id, p === ps[1]);
+  clock.advance(1300);
+  until(game, clock, 'bet');
+  assert.throws(() => game.placeBet(ps[0].id, 0.8), /impossible/);
+  game.placeBet(ps[0].id, 0.5);
+  game.placeBet(ps[1].id, 0.5);
+  const s0 = game.players.get(ps[0].id).score;
+  const s1 = game.players.get(ps[1].id).score;
+  until(game, clock, 'question');
+  assert.ok(game.current.bet);
+  reply(game, ps[0].id, false);
+  reply(game, ps[1].id, true);
+  reply(game, ps[2].id, false);
+  reply(game, ps[3].id, false);
+  clock.advance(1300);
+  assert.strictEqual(game.players.get(ps[0].id).score, s0 - Math.round(s0 * 0.5));
+  assert.ok(game.players.get(ps[1].id).score > s1 + Math.round(s1 * 0.5));
+});
+
+test('animateur : points à tous, question en or décrétée, gel, annulation, buzzer surprise, message', () => {
+  const { game, clock } = make();
+  const a = game.join({ name: 'A', level: 'adulte' });
+  const b = game.join({ name: 'B', level: 'adulte' });
+  game.setConfig({ rounds: [{ type: 'culture', count: 3 }] });
+  game.start();
+  game.scoreAll(100);
+  assert.strictEqual(game.players.get(b.id).score, 100);
+  until(game, clock, 'question');
+  reply(game, a.id, true);
+  const before = game.players.get(a.id).score;
+  assert.strictEqual(game.declareGold(), 'now');
+  assert.ok(game.players.get(a.id).score - 100 > (before - 100) * 1.9, 'points recalculés');
+  // Gel : B ne peut plus répondre, et la question se termine sans lui.
+  assert.strictEqual(game.freeze(b.id), 'now');
+  assert.strictEqual(reply(game, b.id, true).reason, 'frozen');
+  clock.advance(1300);
+  assert.strictEqual(game.phase, 'reveal');
+  // Annulation : retour aux scores d'avant la question.
+  game.cancelQuestion();
+  assert.strictEqual(game.players.get(a.id).score, 100);
+  assert.ok(game.current.cancelled);
+  game.surpriseBuzzer(3);
+  assert.strictEqual(game.rounds[1].type, 'buzzer');
+  game.setTvMessage('Pause dessert ! 🍰');
+  assert.strictEqual(game.tvView().tvMessage.text, 'Pause dessert ! 🍰');
+  game.setTvMessage('');
+  assert.strictEqual(game.tvMessage, null);
+  game.giveJoker(b.id, 'steal');
+  assert.strictEqual(game.players.get(b.id).jokers.steal, 2);
+});
+
+test('défi « Dessine ou mime » : bonus misé, trouvé ou raté, puis la partie reprend', () => {
+  const { game, clock } = make({ bonuses: ['streak', 'challenge'] });
+  const a = game.join({ name: 'Léa', level: 'enfant' });
+  const b = game.join({ name: 'Tom', level: 'adulte' });
+  game.setConfig({ rounds: [{ type: 'culture', count: 5 }] });
+  game.start();
+  until(game, clock, 'question');
+  for (let i = 0; i < 3; i++) {
+    reply(game, a.id, true);
+    reply(game, b.id, false);
+    clock.advance(1300);
+    if (i < 2) until(game, clock, 'question');
+  }
+  assert.strictEqual(game.players.get(a.id).challengeStake, 100);
+  assert.ok(game.playerView(a.id).challengeOffer);
+  game.acceptChallenge(a.id);
+  until(game, clock, 'challenge');
+  const view = game.challengeView(a.id);
+  assert.ok(view.word && view.mine);
+  assert.strictEqual(game.challengeView(b.id).word, null, 'les autres ne voient pas le mot');
+  game.chooseChallengeMode(a.id, 'draw');
+  assert.strictEqual(game.challenge.step, 'play');
+  assert.strictEqual(game.challengeBuzz(a.id).ok, false);
+  assert.ok(game.challengeBuzz(b.id).ok);
+  const sa = game.players.get(a.id).score;
+  const sb = game.players.get(b.id).score;
+  game.judgeChallenge(true);
+  assert.strictEqual(game.players.get(a.id).score, sa + 100, 'bonus doublé');
+  assert.strictEqual(game.players.get(b.id).score, sb + 300);
+  clock.advance(7000);
+  assert.strictEqual(game.phase, 'question', 'la partie reprend');
+  assert.strictEqual(game.questionIndex, 3);
+  // Défi lancé par l'animateur, raté : rien à perdre.
+  clock.advance(60000);
+  game.hostChallenge(b.id);
+  clock.advance(20000);
+  assert.strictEqual(game.challenge.mode, 'draw', 'dessin par défaut');
+  const s2 = game.players.get(b.id).score;
+  clock.advance(60000);
+  assert.strictEqual(game.challenge.step, 'done');
+  assert.strictEqual(game.players.get(b.id).score, s2);
+});
+
+test('manche Bluff : inventions, vote, points pour la vérité et pour chaque piégé', () => {
+  const { game, clock } = make();
+  const [a, b, c] = ['A', 'B', 'C'].map((n) => game.join({ name: n, level: 'adulte' }));
+  game.setConfig({ rounds: [{ type: 'bluff', count: 1 }] });
+  game.start();
+  until(game, clock, 'question');
+  const q = game.current;
+  assert.throws(() => game.bluffWrite(a.id, q.truth.toUpperCase()), /vraie réponse/);
+  game.bluffWrite(a.id, 'Une invention de A');
+  game.bluffWrite(b.id, 'Une invention de B');
+  game.bluffWrite(c.id, 'une invention de b !'); // identique à celle de B : regroupée
+  clock.advance(1100);
+  assert.strictEqual(q.step, 'vote');
+  const idx = (t) => q.options.findIndex((o) => o.text === t);
+  const truth = q.options.findIndex((o) => o.truth);
+  assert.strictEqual(game.answer(a.id, idx('Une invention de A')).reason, 'own');
+  game.answer(a.id, idx('Une invention de B'));
+  game.answer(b.id, truth);
+  game.answer(c.id, idx('Une invention de A'));
+  clock.advance(1100);
+  assert.strictEqual(game.phase, 'reveal');
+  assert.strictEqual(game.players.get(b.id).score, 1000 + 500, 'B : vérité + a piégé A');
+  assert.strictEqual(game.players.get(c.id).score, 500, 'C coauteur piège A aussi');
+  assert.strictEqual(game.players.get(a.id).score, 500, 'A a piégé C');
+});
+
+test('manche La bombe : passer la bombe en répondant juste, explosion à la fin de la mèche', () => {
+  const { game, clock } = make();
+  const ps = ['A', 'B', 'C'].map((n) => game.join({ name: n, level: 'ado' }));
+  game.setConfig({ rounds: [{ type: 'bombe', count: 1 }] });
+  game.start();
+  until(game, clock, 'question');
+  const q = game.current;
+  const first = q.holder;
+  const notHolder = ps.find((p) => p.id !== first);
+  assert.strictEqual(game.answer(notHolder.id, 0).ok, false);
+  game.answer(first, (q.sub.correct + 1) % q.sub.choices.length);
+  assert.strictEqual(q.holder, first, 'mauvaise réponse : on garde la bombe');
+  game.answer(first, q.sub.correct);
+  assert.notStrictEqual(q.holder, first);
+  assert.strictEqual(game.players.get(first).score, 200);
+  const victim = q.holder;
+  game.players.get(victim).score = 1000;
+  clock.advance(q.fuse);
+  assert.strictEqual(game.phase, 'reveal');
+  assert.strictEqual(q.exploded.id, victim);
+  assert.strictEqual(game.players.get(victim).score, 700);
+});
+
+test('manche famille : réponses secrètes puis « qui a répondu ça ? »', () => {
+  const { game, clock } = make();
+  const ps = ['Papa', 'Maman', 'Léo'].map((n) => game.join({ name: n, level: 'adulte' }));
+  game.setConfig({ rounds: [{ type: 'famille', count: 5 }], familyPrompts: ['Ton plat préféré ?'] });
+  game.start();
+  until(game, clock, 'collect');
+  assert.strictEqual(game.collectView(ps[0].id).prompt, 'Ton plat préféré ?');
+  game.familyAnswer(ps[0].id, 'Les lasagnes');
+  game.familyAnswer(ps[1].id, 'La raclette');
+  game.familyAnswer(ps[2].id, 'Les frites');
+  clock.advance(1300);
+  assert.strictEqual(game.phase, 'question');
+  const q = game.current;
+  assert.match(q.variants.adulte.text, /Qui a répondu « .+ » à « Ton plat préféré \? »/);
+  assert.strictEqual(game.answer(q.author, 0).reason, 'author');
+  const v = q.variants.adulte;
+  assert.strictEqual(v.choices[v.correct], game.players.get(q.author).name);
+  let n = 1;
+  for (let t = 0; t < 400 && game.phase !== 'scores'; t++) { const id = game.current && game.current.id; clock.advance(500); if (game.phase === 'question' && game.current.id !== id) n++; }
+  assert.strictEqual(n, 3, 'autant de questions que de réponses recueillies');
+});
+
+test('manche photo mystère : la photo de l’animateur se joue au buzzer', () => {
+  const { game, clock } = make();
+  const a = game.join({ name: 'A', level: 'adulte' });
+  assert.ok(game.availability().mystere);
+  game.setConfig({ rounds: [{ type: 'mystere', count: 1 }] });
+  game.start();
+  until(game, clock, 'question');
+  assert.strictEqual(game.current.media.src, '/media/mystere/a.jpg');
+  clock.advance(5000);
+  assert.ok(game.buzz(a.id).ok);
+  game.judge(true);
+  assert.strictEqual(game.phase, 'reveal');
+  assert.strictEqual(game.tvView().question.answerLabel, 'La passoire');
+});
+
+test('vidéo des règles au lancement, passable, et animations des moments spéciaux', () => {
+  const { game, clock } = make({ bonuses: ['rules', 'double', 'fifty'] });
+  const a = game.join({ name: 'Léa', level: 'enfant' });
+  game.join({ name: 'Tom', level: 'adulte' });
+  game.start();
+  assert.strictEqual(game.phase, 'rules');
+  game.next(); // « Passer »
+  assert.strictEqual(game.phase, 'intro');
+  const { game: g2, clock: c2 } = make({ bonuses: ['rules'] });
+  g2.join({ name: 'Zoé', level: 'ado' });
+  g2.start();
+  c2.advance(45000);
+  assert.strictEqual(g2.phase, 'intro');
+  // Les jokers et pouvoirs de l'animateur sont annoncés à la télé, avec le prénom.
+  game.useJoker(a.id, 'double');
+  clock.advance(5000);
+  assert.strictEqual(game.phase, 'question');
+  game.useJoker(a.id, 'fifty');
+  game.scoreAll(100);
+  const fx = game.tvView().fx;
+  assert.deepStrictEqual(fx.map((f) => f.kind), ['double', 'fifty', 'scoreAll']);
+  assert.strictEqual(fx[0].name, 'Léa');
+  assert.ok(fx[1].n > fx[0].n);
+});
+
+test('cadeau surprise : garder 500 pts, boîte mystère, chrono réduit 3 questions, interrupteur des bonus', () => {
+  const { game, clock } = make({ bonuses: ['gift'] });
+  const a = game.join({ name: 'Léa', level: 'adulte' });
+  const b = game.join({ name: 'Tom', level: 'adulte' });
+  game.start();
+  clock.advance(5000);
+  assert.strictEqual(game.phase, 'question');
+  game.giveGift(a.id);
+  assert.throws(() => game.giveGift(a.id), /déjà un cadeau/);
+  assert.strictEqual(game.playerView(a.id).me.gift.offer, 500);
+  const before = a.score;
+  game.giftChoose(a.id, 'keep');
+  assert.strictEqual(a.score, before + 500);
+  // Sans réponse, on garde l'offre au bout de 20 s.
+  game.giveGift(b.id);
+  const bScore = b.score;
+  clock.advance(20000);
+  assert.strictEqual(b.score, bScore + 500);
+  assert.strictEqual(b.gift, null);
+  // Boîte mystère : tirage « chrono réduit » (le dernier de la liste).
+  game.rnd = () => 0.999;
+  game.giveGift(a.id);
+  const r = game.giftChoose(a.id, 'open');
+  assert.strictEqual(r.outcome, 'short');
+  assert.strictEqual(a.shortLeft, 3);
+  assert.deepStrictEqual(game.tvView().fx.slice(-1)[0].kind, 'giftOpen');
+  // Les 3 questions suivantes : 30 % de temps en moins, puis retour à la normale.
+  let shortCount = 0;
+  for (let i = 0; i < 6 && game.phase !== 'final'; i++) {
+    while (game.phase !== 'question' && game.phase !== 'final') game.next();
+    if (game.phase === 'final') break;
+    const q = game.current;
+    if (q.short && q.short.has(a.id)) {
+      shortCount++;
+      const v = game.playerView(a.id);
+      assert.ok(v.questionMs < q.duration);
+      clock.advance(Math.round(q.duration * 0.8));
+      assert.strictEqual(game.answer(a.id, 0).reason, 'late');
+    }
+    game.next();
+  }
+  assert.strictEqual(shortCount, 3);
+  // Interrupteur général : sans bonus, tout est coupé, et les choix reviennent quand on le rallume.
+  game.backToLobby();
+  game.setConfig({ bonusesOn: false });
+  assert.strictEqual(game.bonuses.gift, false);
+  game.setConfig({ bonusesOn: true });
+  assert.strictEqual(game.bonuses.gift, true);
+});
+
+test('photo mystère : gros plan + plan large, avec les fausses réponses de l’animateur', () => {
+  const { game, clock } = make({ content: { mystery: [{ id: 'myst-b', src: '/media/mystere/b.jpg', wide: '/media/mystere/b2.jpg', answer: 'Une râpe', decoys: ['Un tamis', 'Une passoire', 'Un entonnoir'] }] } });
+  const a = game.join({ name: 'Léa', level: 'enfant' });
+  game.setConfig({ rounds: [{ type: 'mystere', count: 1 }] });
+  game.start();
+  clock.advance(5000);
+  const q = game.current;
+  assert.strictEqual(q.buzz, undefined);
+  assert.deepStrictEqual(q.media, { kind: 'photo2', src: '/media/mystere/b.jpg', wide: '/media/mystere/b2.jpg' });
+  const v = game.playerView(a.id).question;
+  assert.strictEqual(v.choices.length, 4);
+  assert.ok(v.choices.includes('Une râpe'));
+  assert.ok(game.answer(a.id, v.choices.indexOf('Une râpe')).ok);
+  assert.ok(a.score > 0);
 });
 
 console.log(`${count} tests réussis`);
