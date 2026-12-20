@@ -692,6 +692,9 @@ test('cadeau surprise : garder 500 pts, boîte mystère, chrono réduit 3 questi
   game.start();
   clock.advance(5000);
   assert.strictEqual(game.phase, 'question');
+  assert.throws(() => game.giveGift(a.id), /entre deux questions/);
+  game.next();
+  assert.strictEqual(game.phase, 'reveal');
   game.giveGift(a.id);
   assert.throws(() => game.giveGift(a.id), /déjà un cadeau/);
   assert.strictEqual(game.playerView(a.id).me.gift.offer, 500);
@@ -701,7 +704,7 @@ test('cadeau surprise : garder 500 pts, boîte mystère, chrono réduit 3 questi
   // Sans réponse, on garde l'offre au bout de 20 s.
   game.giveGift(b.id);
   const bScore = b.score;
-  clock.advance(20000);
+  clock.advance(15000);
   assert.strictEqual(b.score, bScore + 500);
   assert.strictEqual(b.gift, null);
   // Boîte mystère : tirage « chrono réduit » (le dernier de la liste).
@@ -749,6 +752,29 @@ test('photo mystère : gros plan + plan large, avec les fausses réponses de l�
   assert.ok(v.choices.includes('Une râpe'));
   assert.ok(game.answer(a.id, v.choices.indexOf('Une râpe')).ok);
   assert.ok(a.score > 0);
+});
+
+test('difficultés : plusieurs cochées à la fois, et niveau expert', () => {
+  const extra = Array.from({ length: 6 }, (_, i) => ({ id: 'exp' + i, theme: 'Histoire', level: 'adulte', q: 'Question expert ' + i + ' ?', choices: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], answer: 0, info: '', difficulty: 4 }));
+  const base = lib().questions;
+  const { game, clock } = make({ content: { questions: [...base, ...extra] } });
+  const a = game.join({ name: 'Léa', level: 'adulte' });
+  game.setConfig({ rounds: [{ type: 'culture', count: 12, theme: '' }], autoAdvance: false, difficulty: { adulte: [2, 3] } });
+  assert.deepStrictEqual(game.difficulty.adulte, [2, 3]);
+  game.start();
+  clock.advance(5000);
+  const seen = new Set();
+  for (let i = 0; i < 12; i++) { seen.add(game.current.variants.adulte.difficulty); game.next(); game.next(); }
+  assert.deepStrictEqual([...seen].sort(), [2, 3]);
+  game.backToLobby();
+  game.setConfig({ rounds: [{ type: 'culture', count: 2, theme: '' }], difficulty: { adulte: [4] } });
+  assert.strictEqual(game.difficulty.adulte, 4);
+  game.start();
+  clock.advance(5000);
+  assert.strictEqual(game.current.variants.adulte.difficulty, 4);
+  const v = game.current.variants.adulte;
+  game.answer(a.id, v.correct);
+  assert.ok(a.score >= 1250 && a.score <= 2500, 'expert rapporte ×2,5');
 });
 
 console.log(`${count} tests réussis`);
