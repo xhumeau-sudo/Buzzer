@@ -12,7 +12,7 @@
   let rafId = null;
   let keys = { game: '', players: '', setup: '' };
 
-  const PHASES = { lobby: 'Salle d’attente', intro: 'Annonce de la manche', question: 'Question en cours', reveal: 'Réponse affichée', scores: 'Classement', final: 'Podium final' };
+  const PHASES = { lobby: 'Salle d’attente', intro: 'Annonce de la manche', bet: 'Pari final', question: 'Question en cours', reveal: 'Réponse affichée', scores: 'Classement', final: 'Podium final' };
   const DIFFS = [['1', '★ Facile'], ['2', '★★ Moyen'], ['3', '★★★ Difficile'], ['mix', 'Mélangé'], ['prog', 'Progressif']];
   const SOURCES = { blindtest: 'Musique', zoom: 'Zoom mystère', images: 'Photos' };
 
@@ -59,6 +59,7 @@
       themesOff: (s.themesOff || []).slice(),
       difficulty: { ...s.difficulty },
       answerTime: s.answerTime,
+      bonuses: { ...(s.bonuses || {}) },
     };
   }
 
@@ -84,7 +85,7 @@
   function renderGame() {
     const s = state;
     const q = s.question;
-    const key = JSON.stringify([s.phase, s.paused, s.round, q && q.id, q && q.answered.length, q && q.buzz, s.solution, s.players.length, s.players.filter((p) => p.connected).length, s.autoAdvance, s.rounds]);
+    const key = JSON.stringify([s.phase, s.paused, s.round, q && q.id, q && q.answered.length, q && q.buzz, s.solution, s.players.length, s.players.filter((p) => p.connected).length, s.autoAdvance, s.rounds, s.betting]);
     if (key === keys.game) return;
     keys.game = key;
     const el = $('#tab-game');
@@ -103,7 +104,9 @@
       html += `<div class="card now">
         ${r ? `<h3>Manche ${r.index + 1}/${r.total} · ${esc(r.icon)} ${esc(r.label)}${r.theme ? ' · ' + esc(r.theme) : ''}</h3>` : ''}
         <div class="title">${esc(PHASES[s.phase])}${r && (s.phase === 'question' || s.phase === 'reveal') ? ` ${r.question}/${r.count}` : ''}</div>
-        <div class="progress ${s.phase === 'final' ? 'hidden' : ''}"><i id="prog"></i></div>`;
+        <div class="progress ${s.phase === 'final' ? 'hidden' : ''}"><i id="prog"></i></div>
+        ${q && (s.phase === 'question' || s.phase === 'reveal') && (q.gold || q.finale || q.bet) ? `<p class="hint bonus-line">${q.gold ? '⭐ Question en or (×2) ' : ''}${q.finale ? '🏁 Finale (×3) ' : ''}${q.bet ? '🎲 Question du pari' : ''}</p>` : ''}
+        ${s.phase === 'bet' && s.betting ? `<p class="hint">${s.betting.filter((p) => p.share).length}/${s.betting.length} ont misé</p>` : ''}`;
       if (q && q.buzz && q.buzz.current && s.phase === 'question') {
         html += `<div class="buzzcard"><div class="who">${esc(q.buzz.current.avatar)} ${esc(q.buzz.current.name)} a buzzé</div>
           <div class="solution">Bonne réponse : <b>${esc(s.solution || '')}</b></div>
@@ -116,7 +119,7 @@
       if (q && s.phase === 'question' && !q.buzz) html += `<p class="hint">${q.answered.length}/${connected} ont répondu</p>`;
       if (q && (s.phase === 'question' || s.phase === 'reveal')) html += '<button class="btn ghost sm" data-act="flag" data-confirm="Signaler cette question ? Elle ne sera plus posée, et tu pourras la faire corriger.">🚩 Signaler cette question</button>';
       if (s.phase !== 'final') {
-        const nextLabel = { intro: 'Commencer la manche', question: 'Afficher la réponse', reveal: 'Question suivante', scores: 'Manche suivante' }[s.phase];
+        const nextLabel = { intro: 'Commencer la manche', bet: 'Fermer les paris', question: 'Afficher la réponse', reveal: 'Question suivante', scores: 'Manche suivante' }[s.phase];
         const waitingVerdict = q && q.buzz && q.buzz.current && s.phase === 'question';
         html += `<button class="btn big" data-act="next" ${s.paused || waitingVerdict ? 'disabled' : ''}>⏭ ${nextLabel}</button>
           <div class="grid2">
@@ -186,7 +189,7 @@
     el.innerHTML = `<p class="hint">${list.length} joueur${list.length > 1 ? 's' : ''} · ${byLevel}</p>` + list.map((p) => `
       <div class="player ${p.connected ? '' : 'off'}">
         <span class="av emoji">${esc(p.avatar)}</span>
-        <span class="nm">${esc(p.name)}<small><span class="dot"></span>${p.connected ? 'connecté' : 'déconnecté'}</small></span>
+        <span class="nm">${esc(p.name)}${p.streak >= 3 ? ` 🔥${p.streak}` : ''}<small><span class="dot"></span>${p.connected ? 'connecté' : 'déconnecté'}${jokerLine(p)}</small></span>
         <span class="sc">${fmt(p.score)}</span>
         <div class="tools ${teams ? '' : 'noteam'}">
           <select data-id="${p.id}" data-field="level" aria-label="Niveau de ${esc(p.name)}">${LEVEL_ORDER.map((lv) => `<option value="${lv}" ${p.level === lv ? 'selected' : ''}>${LEVELS[lv].icon} ${LEVELS[lv].label}</option>`).join('')}</select>
@@ -196,6 +199,12 @@
           <button class="btn ghost sm icon" data-act="kick" data-id="${p.id}" data-confirm="Retirer ${esc(p.name)} de la partie ?" aria-label="Retirer ${esc(p.name)}">🗑</button>
         </div>
       </div>`).join('');
+  }
+  function jokerLine(p) {
+    const b = state.bonuses || {};
+    const j = p.jokers || {};
+    const parts = [['double', '💰'], ['fifty', '✂️'], ['steal', '🦹']].filter(([k]) => b[k] && j[k]).map(([k, i]) => i + (j[k] > 1 ? '×' + j[k] : ''));
+    return parts.length || p.armedDouble ? ` · jokers ${parts.join(' ')}${p.armedDouble ? ' (double mise armée)' : ''}` : '';
   }
   $('#tab-players').addEventListener('change', (e) => {
     const sel = e.target.closest('select[data-field]');
@@ -258,6 +267,10 @@
         <p class="hint">Moyen rapporte ×1,5 et difficile ×2. En stock (facile / moyen / difficile) : ${LEVEL_ORDER.map((lv) => `${LEVELS[lv].icon} ${s.counts.difficulty[lv].join(' / ')}`).join(' · ')}. Si une difficulté est épuisée, le jeu prend la plus proche.</p>
         <label class="field">Temps pour répondre<select id="answerTime">${[10, 15, 20, 30].map((n) => `<option value="${n}" ${n === d.answerTime ? 'selected' : ''}>${n} secondes</option>`).join('')}</select></label>
         <p class="hint">Le blind test a 5 s de plus, le buzzer 10 s de plus.</p>
+
+        <h2 style="margin-top:8px">Bonus et jokers</h2>
+        <p class="hint">Les jokers (double mise, 50/50, vol) : un de chaque par joueur et par partie, utilisés depuis le téléphone.</p>
+        <div class="stack">${Object.entries(s.bonusTypes || {}).map(([k, b]) => `<label class="check"><input type="checkbox" data-bonus="${k}" ${d.bonuses[k] ? 'checked' : ''}> <span><b>${b.icon} ${esc(b.label)}</b><br><small class="hint">${esc(b.hint)}</small></span></label>`).join('')}</div>
 
         <h2 style="margin-top:8px">Nombre de propositions</h2>
         <div class="grid3">${LEVEL_ORDER.map((lv) => `<label class="field">${LEVELS[lv].icon} ${LEVELS[lv].plural}<select data-choices="${lv}">${[2, 3, 4, 5, 6, 7, 8].map((n) => `<option ${n === d.choiceCounts[lv] ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`).join('')}</div>
@@ -362,6 +375,7 @@
     else if (t.id === 'answerTime') { draft.answerTime = Number(t.value); t.blur(); touch(); }
     else if (t.dataset.choices) { draft.choiceCounts[t.dataset.choices] = Number(t.value); t.blur(); touch(); }
     else if (t.dataset.delay) { draft.buzzDelays[t.dataset.delay] = Number(t.value); t.blur(); touch(); }
+    else if (t.dataset.bonus) { draft.bonuses[t.dataset.bonus] = t.checked; t.blur(); touch(); }
   });
   setup.addEventListener('submit', async (e) => {
     e.preventDefault();

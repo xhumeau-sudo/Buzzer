@@ -101,6 +101,7 @@
     if (!prev) return;
     if (s.phase !== prev.phase) {
       if (s.phase === 'question') Buzzer.sfx.start();
+      if (s.phase === 'question' && s.question && s.question.gold) setTimeout(() => Buzzer.sfx.gold(), 450);
       if (s.phase === 'reveal') Buzzer.sfx.reveal();
       if (s.phase === 'final') Buzzer.sfx.fanfare();
     }
@@ -117,7 +118,9 @@
     return JSON.stringify([
       s.phase, s.round && s.round.index, s.round && s.round.question, q && q.id,
       s.phase === 'lobby' ? [s.ranking.players.map((p) => [p.id, p.name, p.avatar, p.level, p.team, p.connected]), s.mode, s.teams, s.rounds, s.wifi] : null,
-      q ? [q.answered, q.buzz] : null,
+      q ? [q.answered, q.buzz, q.jokers] : null,
+      s.phase === 'bet' ? s.betting : null,
+      s.announce,
     ]);
   }
 
@@ -127,14 +130,59 @@
     const sameQuestion = state.question && renderedKey && JSON.parse(renderedKey)[3] === state.question.id && JSON.parse(renderedKey)[0] === state.phase;
     renderedKey = k;
     if (sameQuestion && state.phase === 'question') { updateQuestionLive(); return; }
-    const screens = { lobby: renderLobby, intro: renderIntro, question: renderQuestion, reveal: renderQuestion, scores: renderScores, final: renderFinal };
+    const screens = { lobby: renderLobby, intro: renderIntro, bet: renderBet, question: renderQuestion, reveal: renderQuestion, scores: renderScores, final: renderFinal };
     stage.innerHTML = '';
     const el = document.createElement('section');
     el.className = 'screen';
     stage.appendChild(el);
     (screens[state.phase] || renderLobby)(el);
     fitTexts();
+    if (state.phase === 'reveal') showEvents(state.question.events || []);
     loop();
+  }
+
+  // ---------- Bonus : animations sur la télé ----------
+  function bonusPills() {
+    const q = state.question;
+    if (!q) return '';
+    return `${q.gold ? '<span class="pill gold-pill">⭐ Question en or ×2</span>' : ''}${q.finale ? '<span class="pill finale-pill">🏁 Points ×3</span>' : ''}${q.bet ? '<span class="pill finale-pill">🎲 Question du pari</span>' : ''}`;
+  }
+
+  // « Léa est en feu ! », vols, paris : une bannière animée par événement, l'une après l'autre.
+  function showEvents(events) {
+    const box = document.createElement('div');
+    box.className = 'events';
+    const fire = events.filter((e) => e.type === 'fire');
+    const steals = events.filter((e) => e.type === 'steal');
+    const bets = events.filter((e) => e.type === 'bet');
+    const items = [];
+    for (const e of fire) items.push(`<div class="event fire"><span class="emoji flames">🔥</span><div><b>${esc(e.name)} est en feu !</b><small>${e.streak} bonnes réponses d’affilée · +${fmt(e.points)}</small></div><span class="emoji">${esc(e.avatar)}</span></div>`);
+    for (const e of steals) items.push(`<div class="event steal"><span class="emoji">🦹</span><div><b>${esc(e.name)} vole ${fmt(e.points)} pts</b><small>à ${esc(e.victim)} ${esc(e.victimAvatar)}</small></div><span class="emoji">${esc(e.avatar)}</span></div>`);
+    if (bets.length) {
+      const won = bets.filter((e) => e.points > 0);
+      items.push(`<div class="event bet"><span class="emoji">🎲</span><div><b>Pari final</b><small>${won.length ? `Gagné : ${won.map((e) => `${esc(e.name)} +${fmt(e.points)}`).join(' · ')}` : 'Personne n’a gagné son pari'}${bets.length > won.length ? ` · Perdu : ${bets.filter((e) => e.points <= 0).map((e) => esc(e.name)).join(', ')}` : ''}</small></div></div>`);
+    }
+    if (!items.length) return;
+    items.slice(0, 4).forEach((html, i) => {
+      const d = document.createElement('div');
+      d.innerHTML = html;
+      const el = d.firstElementChild;
+      el.style.animationDelay = (0.4 + i * 0.9) + 's';
+      box.appendChild(el);
+    });
+    stage.appendChild(box);
+    if (fire.length) setTimeout(() => Buzzer.sfx.fire(), 400);
+  }
+
+  function renderBet(el) {
+    const list = (state.betting || []).slice().sort((a, b) => b.bet - a.bet || a.name.localeCompare(b.name, 'fr'));
+    el.innerHTML = `${topbar(`<span class="pill">Avant la dernière question</span>${timerHtml()}`)}
+      <div class="center">
+        <div class="round-icon emoji">🎲</div>
+        <h1 class="round-title">Pari final</h1>
+        <div class="round-count">Misez sur votre téléphone : on gagne sa mise si on répond juste, on la perd sinon !</div>
+        <div class="bet-grid">${list.map((p) => `<div class="chip ${p.share ? 'betting' : ''}"><span class="emoji">${esc(p.avatar)}</span><span class="name">${esc(p.name)}</span><b>${p.share ? fmt(p.bet) : '—'}</b></div>`).join('')}</div>
+      </div>`;
   }
 
   function topbar(right = '') {
@@ -200,6 +248,8 @@
         <h1 class="round-title">${esc(r.label)}</h1>
         ${r.theme ? `<div class="round-theme">Thème : ${esc(r.theme)}</div>` : ''}
         <div class="round-count">${r.count} question${r.count > 1 ? 's' : ''} · ${esc(howto)}${src ? ` (${{ blindtest: 'musique', zoom: 'zoom', images: 'photos' }[src]})` : ''}</div>
+        ${state.finaleRound ? '<div class="finale-banner">🏁 Manche finale : tous les points sont triplés !</div>' : ''}
+        ${state.announce && state.announce.type === 'remontada' ? `<div class="remontada">🚀 <b>Remontada !</b> ${state.announce.players.map((p) => `<span class="emoji">${esc(p.avatar)}</span> ${esc(p.name)}`).join(' · ')} <span class="muted">reçoivent un joker</span></div>` : ''}
       </div>`;
   }
 
@@ -216,7 +266,9 @@
       return `<div class="answered">${ex.length ? `<span class="lbl">Déjà raté :</span>${ex.map((p) => `<span class="emoji" title="${esc(p.name)}">${esc(p.avatar)}</span>`).join('')}` : q.buzz.current ? '' : '<span class="lbl">Appuyez sur votre buzzer !</span>'}</div>`;
     }
     const total = state.ranking.players.filter((p) => p.connected).length;
-    return `<div class="answered"><span class="lbl">${q.answered.length}/${total} ont répondu</span>${q.answered.map((id) => byId.get(id)).filter(Boolean).map((p) => `<span class="emoji" title="${esc(p.name)}">${esc(p.avatar)}</span>`).join('')}</div>`;
+    const j = q.jokers || {};
+    const used = [j.doubles ? `💰 ×${j.doubles}` : '', j.fifty ? `✂️ ×${j.fifty}` : '', j.steals ? `🦹 ×${j.steals}` : ''].filter(Boolean).join(' ');
+    return `<div class="answered">${used ? `<span class="lbl jk">Jokers : ${used}</span>` : ''}<span class="lbl">${q.answered.length}/${total} ont répondu</span>${q.answered.map((id) => byId.get(id)).filter(Boolean).map((p) => `<span class="emoji" title="${esc(p.name)}">${esc(p.avatar)}</span>`).join('')}</div>`;
   }
 
   function resultsHtml() {
@@ -233,7 +285,7 @@
     const q = state.question;
     const r = state.round;
     const reveal = state.phase === 'reveal';
-    const head = topbar(`<span class="pill">Question ${r.question}/${r.count}</span>${reveal ? '' : timerHtml()}`);
+    const head = topbar(`${bonusPills()}<span class="pill">Question ${r.question}/${r.count}</span>${reveal ? '' : timerHtml()}`);
     if (q.media) return renderMediaQuestion(el, head, reveal);
 
     const levels = LEVEL_ORDER.filter((lv) => q.variants[lv]);
@@ -299,7 +351,7 @@
       <span class="fill" style="width:${pct}%;animation-delay:${i * 70}ms"></span>
       <span class="rk">${p.rank || i + 1}</span>
       <span class="emoji">${team ? '👥' : esc(p.avatar)}</span>
-      <span class="nm">${esc(p.name)}${team ? ` <span class="muted">(${p.members})</span>` : ''}</span>
+      <span class="nm">${esc(p.name)}${team ? ` <span class="muted">(${p.members})</span>` : ''}${!team && p.streak >= 3 ? ` <span class="emoji flames" title="Série de ${p.streak}">🔥${p.streak}</span>` : ''}</span>
       <span class="sc">${fmt(p.score)}</span></div>`;
   }
 
@@ -374,6 +426,11 @@
       const rem = Buzzer.remainingMs(state);
       const q = state.question;
       const timer = $('#timer');
+      if (timer && state.phase === 'bet') {
+        const ratio = rem == null ? 1 : Math.min(1, rem / 15000);
+        timer.querySelector('.bar').setAttribute('stroke-dashoffset', String(276.5 * (1 - ratio)));
+        timer.querySelector('span').textContent = rem == null ? '' : Math.ceil(rem / 1000);
+      }
       if (timer && state.phase === 'question' && q) {
         const total = state.questionMs || 20000;
         const frozen = q.buzz && q.buzz.current;

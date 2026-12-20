@@ -134,6 +134,8 @@
     reveal: () => { B.beep(784, 0.15, 'triangle', 0.2); B.beep(1047, 0.3, 'triangle', 0.2, 0.12); },
     fanfare: () => [523, 659, 784, 1047, 784, 1047].forEach((f, i) => B.beep(f, 0.22, 'triangle', 0.2, i * 0.14)),
     join: () => B.beep(1200, 0.08, 'sine', 0.08),
+    gold: () => [1319, 1568, 2093].forEach((f, i) => B.beep(f, 0.18, 'triangle', 0.15, i * 0.09)),
+    fire: () => { B.beep(196, 0.5, 'sawtooth', 0.12); [392, 523, 659, 784].forEach((f, i) => B.beep(f, 0.16, 'square', 0.08, 0.1 + i * 0.08)); },
   };
 
   B.vibrate = (p) => { try { if (navigator.vibrate) navigator.vibrate(p); } catch { /* non pris en charge */ } };

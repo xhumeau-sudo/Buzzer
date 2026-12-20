@@ -320,6 +320,14 @@ io.on('connection', (socket) => {
     const r = game.buzz(socket.data.playerId);
     if (typeof cb === 'function') cb(r);
   });
+  socket.on('joker', ({ kind } = {}, cb) => reply(cb, () => {
+    if (!socket.data.playerId) throw new Error('Rejoins d’abord la partie.');
+    game.useJoker(socket.data.playerId, String(kind || ''));
+  }));
+  socket.on('bet', ({ share } = {}, cb) => reply(cb, () => {
+    if (!socket.data.playerId) throw new Error('Rejoins d’abord la partie.');
+    game.placeBet(socket.data.playerId, share);
+  }));
   socket.on('profile', (data = {}, cb) => reply(cb, () => {
     if (!socket.data.playerId) throw new Error('Rejoins d’abord la partie.');
     const patch = {};

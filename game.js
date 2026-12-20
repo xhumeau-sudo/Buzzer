@@ -30,6 +30,25 @@ const ANSWER_TIMES = [10, 15, 20, 30];
 const THEMES = ['soiree', 'pro', 'funky', 'noel', 'amis', 'girly'];
 const EXTRA_TIME = { blindtest: 5, buzzer: 10 };
 
+// Bonus et jokers, chacun activable dans les réglages.
+const BONUSES = {
+  gold: { label: 'Question en or', icon: '⭐', hint: '1 ou 2 questions par manche valent double' },
+  finale: { label: 'Finale à points triplés', icon: '🏁', hint: 'La dernière manche compte triple' },
+  streak: { label: 'Série « en feu »', icon: '🔥', hint: '3 bonnes réponses d’affilée : +100, 5 : +250' },
+  double: { label: 'Joker double mise', icon: '💰', hint: 'Avant la question : juste ×2, faux −300' },
+  fifty: { label: 'Joker 50/50', icon: '✂️', hint: 'Retire la moitié des mauvaises propositions' },
+  steal: { label: 'Joker vol', icon: '🦹', hint: 'Réponse juste : vole 200 pts au joueur juste devant' },
+  remontada: { label: 'Remontada', icon: '🚀', hint: 'À mi-partie, les 3 derniers reçoivent un joker' },
+  bet: { label: 'Pari final', icon: '🎲', hint: 'Avant la dernière question, chacun mise jusqu’à la moitié de ses points' },
+};
+const JOKERS = ['double', 'fifty', 'steal'];
+const DOUBLE_PENALTY = 300;
+const STEAL_POINTS = 200;
+const MAX_MULT = 4;
+const STREAK_BONUS = { 3: 100, 5: 250 };
+const BET_MS = 15000;
+const BET_SHARES = [0, 0.1, 0.25, 0.5];
+
 const TEAM_PRESETS = [
   { name: 'Rennes', color: '#e5484d' },
   { name: 'Lutins', color: '#30a46c' },
@@ -84,6 +103,7 @@ class Game {
     this.background = 'scene'; // 'scene' (décor de l'ambiance), 'none' (uni) ou adresse d'une image
     this.answerTime = 20; // secondes pour répondre à un QCM
     this.themesOff = new Set(); // thèmes de culture générale écartés par l'animateur
+    this.bonuses = Object.fromEntries(Object.keys(BONUSES).map((k) => [k, true]));
     this.rounds = this.defaultRounds();
     this.used = new Set();
     this.resetRun();
@@ -121,7 +141,7 @@ class Game {
     return r;
   }
 
-  setConfig({ mode, teamCount, teamNames, rounds, autoAdvance, choiceCounts, buzzDelays, themesOff, difficulty, answerTime } = {}) {
+  setConfig({ mode, teamCount, teamNames, rounds, autoAdvance, choiceCounts, buzzDelays, themesOff, difficulty, answerTime, bonuses } = {}) {
     if (this.phase !== 'lobby' && this.phase !== 'final') throw new Error('La configuration se change avant de lancer la partie.');
     if (mode === 'solo' || mode === 'equipes') this.mode = mode;
     if (Number.isInteger(teamCount) && teamCount >= 2 && teamCount <= 4) {
@@ -143,6 +163,7 @@ class Game {
       }
     }
     if (ANSWER_TIMES.includes(Number(answerTime))) this.answerTime = Number(answerTime);
+    if (bonuses && typeof bonuses === 'object') for (const k of Object.keys(BONUSES)) if (typeof bonuses[k] === 'boolean') this.bonuses[k] = bonuses[k];
     if (Array.isArray(themesOff)) {
       const all = this.themes();
       const off = themesOff.filter((t) => all.includes(t));
@@ -206,6 +227,7 @@ class Game {
       connected: true,
       joinedAt: this.now(),
     };
+    this.resetPlayerRun(p);
     if (this.mode === 'equipes') p.team = this.teams.some((t) => t.id === team) ? team : this.smallestTeam();
     this.players.set(p.id, p);
     this.changed('players');
@@ -251,6 +273,157 @@ class Game {
     return [...this.players.values()].filter((p) => p.connected);
   }
 
+  // État de jeu d'un joueur remis à zéro à chaque partie : série, jokers, mise.
+  resetPlayerRun(p) {
+    p.streak = 0;
+    p.jokers = Object.fromEntries(JOKERS.map((j) => [j, 1]));
+    p.armedDouble = false;
+    p.bet = 0;
+  }
+
+  // ---------- Jokers ----------
+  // Double mise : s'arme hors question, et s'applique à la prochaine question à choix.
+  armDouble(playerId) {
+    const p = this.players.get(playerId);
+    if (!p) throw new Error('Joueur introuvable.');
+    if (!this.bonuses.double) throw new Error('La double mise n’est pas activée.');
+    if (this.phase === 'question' || this.phase === 'final') throw new Error('La double mise s’active avant de voir la question.');
+    if (p.armedDouble) { p.armedDouble = false; p.jokers.double++; this.changed('joker'); return; }
+    if (!p.jokers.double) throw new Error('Tu as déjà utilisé ta double mise.');
+    p.jokers.double--;
+    p.armedDouble = true;
+    this.changed('joker');
+  }
+
+  useJoker(playerId, kind) {
+    const p = this.players.get(playerId);
+    const q = this.current;
+    if (!p) throw new Error('Joueur introuvable.');
+    if (kind === 'double') return this.armDouble(playerId);
+    if (!['fifty', 'steal'].includes(kind) || !this.bonuses[kind]) throw new Error('Ce joker n’est pas activé.');
+    if (!q || this.phase !== 'question' || this.paused) throw new Error('Attends la prochaine question.');
+    if (!p.jokers[kind]) throw new Error('Tu as déjà utilisé ce joker.');
+    if (q.answers[playerId]) throw new Error('Tu as déjà répondu.');
+    if (kind === 'fifty') {
+      if (q.type === 'buzzer') throw new Error('Pas de 50/50 au buzzer.');
+      if (q.fifty[playerId]) throw new Error('Déjà utilisé sur cette question.');
+      const v = q.variants[p.level] || q.variants[Object.keys(q.variants)[0]];
+      const wrong = shuffle(v.choices.map((_, i) => i).filter((i) => i !== v.correct), this.rnd);
+      const n = Math.min(Math.ceil(wrong.length / 2), wrong.length - 1);
+      if (n < 1) throw new Error('Il n’y a pas assez de propositions.');
+      q.fifty[playerId] = wrong.slice(0, n).sort((a, b) => a - b);
+    } else {
+      if (q.steals.has(playerId)) throw new Error('Déjà utilisé sur cette question.');
+      if (q.buzz && q.buzz.excluded.includes(playerId)) throw new Error('Trop tard pour cette question.');
+      q.steals.add(playerId);
+    }
+    p.jokers[kind]--;
+    this.changed('joker');
+    return undefined;
+  }
+
+  placeBet(playerId, share) {
+    const p = this.players.get(playerId);
+    if (!p) throw new Error('Joueur introuvable.');
+    if (this.phase !== 'bet' || this.paused) throw new Error('Les paris sont fermés.');
+    const sh = Number(share);
+    if (!BET_SHARES.includes(sh)) throw new Error('Mise impossible.');
+    p.bet = Math.round(p.score * sh);
+    p.betShare = sh;
+    this.changed('bet');
+  }
+
+  // La prochaine question est-elle la toute dernière de la partie ?
+  nextIsLastQuestion() {
+    const round = this.rounds[this.roundIndex];
+    return round && this.roundIndex === this.rounds.length - 1 && this.questionIndex + 2 >= round.count;
+  }
+
+  isFinaleRound() {
+    return this.bonuses.finale && this.rounds.length > 1 && this.roundIndex === this.rounds.length - 1;
+  }
+
+  // À mi-partie, les 3 derniers reçoivent un joker de plus pour revenir dans la course.
+  remontada() {
+    if (!this.bonuses.remontada || this.remontadaDone || this.rounds.length < 2) return;
+    if (this.roundIndex !== Math.floor(this.rounds.length / 2)) return;
+    const active = this.activePlayers();
+    if (active.length < 4) return;
+    this.remontadaDone = true;
+    const last = active.slice().sort((a, b) => a.score - b.score || b.joinedAt - a.joinedAt).slice(0, 3);
+    const given = [];
+    for (const p of last) {
+      const kind = JOKERS.find((j) => this.bonuses[j] && !p.jokers[j]) || JOKERS.find((j) => this.bonuses[j]);
+      if (!kind) return;
+      p.jokers[kind]++;
+      given.push({ id: p.id, name: p.name, avatar: p.avatar, joker: kind });
+    }
+    this.announce = { type: 'remontada', players: given };
+  }
+
+  // Effets appliqués à la fermeture d'une question : double mise ratée, vol, séries, pari final.
+  settle(q) {
+    const extras = {};
+    const events = [];
+    const add = (id, icon, label, pts) => { (extras[id] = extras[id] || []).push({ icon, label, pts }); };
+    const players = [...this.players.values()];
+    for (const p of players) {
+      const a = q.answers[p.id];
+      const correct = !!(a && a.correct);
+      if (q.doubles.has(p.id) && !correct) {
+        const loss = Math.min(p.score, DOUBLE_PENALTY);
+        p.score -= loss;
+        add(p.id, '💰', 'Double mise perdue', -loss);
+      }
+      if (this.bonuses.streak) {
+        const took = q.type === 'buzzer' ? !!a : p.connected || !!a;
+        if (correct) p.streak++;
+        else if (took) p.streak = 0;
+        const bonus = correct ? STREAK_BONUS[p.streak] || (p.streak > 5 && p.streak % 5 === 0 ? STREAK_BONUS[5] : 0) : 0;
+        if (bonus) {
+          p.score += bonus;
+          add(p.id, '🔥', `Série de ${p.streak}`, bonus);
+          events.push({ type: 'fire', id: p.id, name: p.name, avatar: p.avatar, streak: p.streak, points: bonus });
+        }
+      }
+    }
+    // Les vols se règlent dans l'ordre des réponses, sur le classement du moment.
+    for (const id of q.steals) {
+      const p = this.players.get(id);
+      const a = q.answers[id];
+      if (!p || !a || !a.correct) { if (p) add(id, '🦹', 'Vol raté', 0); continue; }
+      // « Juste devant » : d'après le classement au début de la question.
+      const before = (x) => (q.scoresBefore[x.id] !== undefined ? q.scoresBefore[x.id] : x.score);
+      const ahead = players.filter((x) => x.id !== id && before(x) > before(p) && x.score > 0).sort((x, y) => before(x) - before(y))[0];
+      if (!ahead) { add(id, '🦹', 'Personne devant toi', 0); continue; }
+      const take = Math.min(STEAL_POINTS, ahead.score);
+      ahead.score -= take;
+      p.score += take;
+      add(id, '🦹', `Volé à ${ahead.name}`, take);
+      add(ahead.id, '🦹', `Volé par ${p.name}`, -take);
+      events.push({ type: 'steal', id, name: p.name, avatar: p.avatar, victim: ahead.name, victimAvatar: ahead.avatar, points: take });
+    }
+    if (q.bet) {
+      for (const p of players) {
+        if (!p.bet) continue;
+        const a = q.answers[p.id];
+        const delta = a && a.correct ? p.bet : -Math.min(p.score, p.bet);
+        p.score += delta;
+        add(p.id, '🎲', delta > 0 ? 'Pari gagné' : 'Pari perdu', delta);
+        events.push({ type: 'bet', id: p.id, name: p.name, avatar: p.avatar, points: delta });
+        p.bet = 0;
+      }
+    }
+    q.extras = extras;
+    q.events = events;
+  }
+
+  // Multiplicateur commun d'une question (or, finale) pour un joueur (double mise).
+  multiplier(q, playerId) {
+    // Les effets se cumulent, mais sans dépasser ×4 pour ne pas tout jouer sur une question.
+    return Math.min(MAX_MULT, (q.gold ? 2 : 1) * (q.finale ? 3 : 1) * (q.doubles.has(playerId) ? 2 : 1));
+  }
+
   // ---------- Déroulement ----------
   resetRun() {
     this.clearTimer();
@@ -262,19 +435,23 @@ class Game {
     this.pausedRemaining = null;
     this.phaseEndsAt = null;
     this.history = [];
+    this.announce = null;
+    this.goldIdx = new Set();
+    this.remontadaDone = false;
   }
 
   start() {
     if (this.phase !== 'lobby') throw new Error('La partie est déjà lancée.');
     if (this.activePlayers().length === 0) throw new Error('Aucun joueur connecté.');
-    for (const p of this.players.values()) p.score = 0;
+    for (const p of this.players.values()) { p.score = 0; this.resetPlayerRun(p); }
+    this.remontadaDone = false;
     this.roundIndex = -1;
     this.nextRound();
   }
 
   backToLobby() {
     this.resetRun();
-    for (const p of this.players.values()) p.score = 0;
+    for (const p of this.players.values()) { p.score = 0; this.resetPlayerRun(p); }
     this.changed('phase');
   }
 
@@ -283,7 +460,17 @@ class Game {
     if (this.roundIndex >= this.rounds.length) return this.finish();
     this.questionIndex = -1;
     this.current = null;
-    this.setPhase('intro', INTRO_MS);
+    this.announce = null;
+    // Questions en or : 1 par manche, 2 à partir de 8 questions (jamais au buzzer, déjà très disputé).
+    const round = this.rounds[this.roundIndex];
+    this.goldIdx = new Set();
+    if (this.bonuses.gold && round.type !== 'buzzer') {
+      const n = round.count >= 8 ? 2 : 1;
+      const idx = shuffle(Array.from({ length: round.count }, (_, i) => i), this.rnd).slice(0, n);
+      idx.forEach((i) => this.goldIdx.add(i));
+    }
+    this.remontada();
+    this.setPhase('intro', INTRO_MS + (this.announce || this.isFinaleRound() ? 2500 : 0));
   }
 
   finish() {
@@ -296,6 +483,7 @@ class Game {
     if (this.paused) return;
     switch (this.phase) {
       case 'intro': return this.nextQuestion();
+      case 'bet': return this.nextQuestion();
       case 'question':
         if (this.current && this.current.buzz && this.current.buzz.current) return undefined; // on attend le verdict
         return this.closeQuestion();
@@ -325,12 +513,30 @@ class Game {
 
   nextQuestion() {
     const round = this.rounds[this.roundIndex];
+    // Pari final : juste avant la toute dernière question, chacun mise une part de ses points.
+    if (this.bonuses.bet && this.phase !== 'bet' && this.nextIsLastQuestion() && this.activePlayers().some((p) => p.score > 0)) {
+      this.current = null;
+      for (const p of this.players.values()) { p.bet = 0; p.betShare = 0; }
+      return this.setPhase('bet', BET_MS);
+    }
+    const betting = this.phase === 'bet';
     this.questionIndex++;
     const q = this.buildQuestion(round);
     if (!q) {
       // Plus rien de disponible pour cette manche : on passe aux scores.
       this.questionIndex--;
       return this.setPhase('scores', SCORES_MS);
+    }
+    q.gold = this.goldIdx.has(this.questionIndex);
+    q.finale = this.isFinaleRound();
+    q.bet = betting;
+    q.fifty = {};
+    q.steals = new Set();
+    q.doubles = new Set();
+    q.scoresBefore = Object.fromEntries([...this.players.values()].map((p) => [p.id, p.score]));
+    // La double mise armée s'applique à la prochaine question à choix (pas au buzzer).
+    if (q.type !== 'buzzer') {
+      for (const p of this.players.values()) if (p.armedDouble) { p.armedDouble = false; q.doubles.add(p.id); }
     }
     this.current = q;
     this.setPhase('question', (this.answerTime + (EXTRA_TIME[round.type] || 0)) * 1000);
@@ -342,6 +548,7 @@ class Game {
     const q = this.current;
     if (!q || q.closed) return;
     q.closed = true;
+    this.settle(q);
     // Les joueurs qui n'ont pas répondu ne gagnent rien.
     this.history.push({ round: this.roundIndex, index: this.questionIndex, type: q.type });
     // Un peu plus de temps quand il y a une anecdote à lire.
@@ -490,11 +697,12 @@ class Game {
     if (q.answers[playerId]) return { ok: false, reason: 'already' };
     const v = q.variants[p.level] || q.variants[Object.keys(q.variants)[0]];
     if (!Number.isInteger(choice) || choice < 0 || choice >= v.choices.length) return { ok: false, reason: 'invalid' };
+    if (q.fifty[playerId] && q.fifty[playerId].includes(choice)) return { ok: false, reason: 'invalid' };
     const elapsed = Math.max(0, this.now() - q.startedAt);
     const remaining = Math.max(0, q.duration - elapsed);
     const correct = choice === v.correct;
     // Une question plus difficile rapporte plus.
-    const mult = DIFFICULTY_POINTS[v.difficulty] || 1;
+    const mult = (DIFFICULTY_POINTS[v.difficulty] || 1) * this.multiplier(q, playerId);
     const points = correct ? Math.round((POINTS_BASE + POINTS_SPEED * (remaining / q.duration)) * mult) : 0;
     q.answers[playerId] = { choice, correct, points, ms: elapsed, level: p.level };
     p.score += points;
@@ -586,7 +794,7 @@ class Game {
     const remaining = q.buzz.frozenRemaining || 0;
     q.buzz.current = null;
     if (ok) {
-      const points = Math.round(POINTS_BASE + POINTS_SPEED * (remaining / q.duration));
+      const points = Math.round((POINTS_BASE + POINTS_SPEED * (remaining / q.duration)) * this.multiplier(q, id));
       q.answers[id] = { choice: null, correct: true, points, ms: q.buzz.at - q.startedAt, level: p ? p.level : 'adulte' };
       if (p) p.score += points;
       return this.closeQuestion();
@@ -603,7 +811,7 @@ class Game {
   }
 
   pause() {
-    if (this.paused || !['intro', 'question', 'reveal', 'scores'].includes(this.phase)) return;
+    if (this.paused || !['intro', 'bet', 'question', 'reveal', 'scores'].includes(this.phase)) return;
     this.paused = true;
     const q = this.current;
     if (this.phase === 'question' && q && q.buzz && q.buzz.current) return; // déjà figé : l'animateur tranche d'abord
@@ -622,7 +830,7 @@ class Game {
       const elapsedBefore = this.current.duration - (rem || 0);
       this.current.startedAt = this.now() - elapsedBefore;
     }
-    if (rem !== null && (this.autoAdvance || this.phase === 'question' || this.phase === 'intro')) {
+    if (rem !== null && (this.autoAdvance || ['question', 'intro', 'bet'].includes(this.phase))) {
       this.phaseEndsAt = this.now() + rem;
       this.timer = this.timers.setTimeout(() => this.next(), rem);
     } else {
@@ -635,7 +843,7 @@ class Game {
     this.clearTimer();
     this.phase = phase;
     // La question et l'intro avancent toujours seules ; le reste suit le mode automatique.
-    const timed = ms && (phase === 'question' || phase === 'intro' || this.autoAdvance);
+    const timed = ms && (phase === 'question' || phase === 'intro' || phase === 'bet' || this.autoAdvance);
     this.phaseEndsAt = timed ? this.now() + ms : null;
     if (timed) this.timer = this.timers.setTimeout(() => this.next(), ms);
     this.changed('phase');
@@ -649,7 +857,7 @@ class Game {
   // ---------- Classements ----------
   ranking() {
     const players = [...this.players.values()]
-      .map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, level: p.level, team: p.team, score: p.score, connected: p.connected }))
+      .map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, level: p.level, team: p.team, score: p.score, connected: p.connected, streak: p.streak || 0 }))
       .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, 'fr'));
     let rank = 0;
     let prev = null;
@@ -727,10 +935,20 @@ class Game {
         answered: Object.keys(q.answers),
         results: reveal ? this.questionResults() : null,
         buzz: q.buzz ? this.buzzView(q) : null,
+        gold: !!q.gold,
+        finale: !!q.finale,
+        bet: !!q.bet,
+        jokers: { doubles: q.doubles.size, fifty: Object.keys(q.fifty).length, steals: q.steals.size },
+        events: reveal ? q.events || [] : [],
       };
     }
+    const betting = this.phase === 'bet' ? [...this.players.values()].filter((p) => p.connected).map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, bet: p.bet, share: p.betShare || 0 })) : null;
     return {
       phase: this.phase,
+      bonuses: { ...this.bonuses },
+      announce: this.phase === 'intro' ? this.announce : null,
+      finaleRound: this.isFinaleRound(),
+      betting,
       theme: this.theme,
       background: this.background,
       mode: this.mode,
@@ -780,6 +998,14 @@ class Game {
         infoType: v.infoType || 'saviez-vous',
         difficulty: v.difficulty || 0,
         answerLabel: reveal ? q.answerLabel || null : null,
+        gold: !!q.gold,
+        finale: !!q.finale,
+        bet: !!q.bet,
+        doubled: q.doubles.has(id),
+        removed: q.fifty[id] || [],
+        stealing: q.steals.has(id),
+        extras: reveal ? (q.extras && q.extras[id]) || [] : [],
+        events: reveal ? q.events || [] : [],
       };
       if (q.buzz) {
         question.buzz = {
@@ -798,7 +1024,11 @@ class Game {
       theme: this.theme,
       background: this.background,
       mode: this.mode,
-      me: { id: p.id, name: p.name, avatar: p.avatar, level: p.level, team: p.team, score: p.score, rank: me ? me.rank : null, of: ranking.players.length },
+      me: { id: p.id, name: p.name, avatar: p.avatar, level: p.level, team: p.team, score: p.score, rank: me ? me.rank : null, of: ranking.players.length, streak: p.streak || 0, jokers: { ...p.jokers }, armedDouble: !!p.armedDouble, bet: p.bet || 0, betShare: p.betShare || 0 },
+      bonuses: { ...this.bonuses },
+      announce: this.phase === 'intro' ? this.announce : null,
+      finaleRound: this.isFinaleRound(),
+      nextIsBuzzer: !!(this.rounds[this.roundIndex + (this.phase === 'scores' ? 1 : 0)] && this.rounds[this.roundIndex + (this.phase === 'scores' ? 1 : 0)].type === 'buzzer'),
       teams: this.teams,
       team: ranking.teams.find((t) => t.id === p.team) || null,
       round: this.roundInfo(),
@@ -811,7 +1041,7 @@ class Game {
     const q = this.current;
     return {
       ...this.tvView(),
-      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, level: p.level, team: p.team, score: p.score, connected: p.connected, answered: !!(q && q.answers[p.id]) })),
+      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, level: p.level, team: p.team, score: p.score, connected: p.connected, answered: !!(q && q.answers[p.id]), streak: p.streak || 0, jokers: { ...p.jokers }, armedDouble: !!p.armedDouble })),
       availability: this.availability(),
       themes: this.themes(),
       counts: {
@@ -826,10 +1056,11 @@ class Game {
         },
       },
       roundTypes: ROUND_TYPES,
+      bonusTypes: BONUSES,
       // L'animateur voit la bonne réponse pendant la question.
       solution: q && this.phase === 'question' ? (q.answerLabel || Object.fromEntries(Object.entries(q.variants).map(([lv, v]) => [lv, v.choices[v.correct]]))) : null,
     };
   }
 }
 
-module.exports = { Game, LEVELS, LEVEL_LABELS, LEVEL_ICONS, ROUND_TYPES, BUZZER_SOURCES, BUZZ_DELAYS, THEMES, AVATARS, TEAM_PRESETS, CHOICES_BY_LEVEL, shuffle, cleanName };
+module.exports = { Game, BONUSES, JOKERS, BET_SHARES, LEVELS, LEVEL_LABELS, LEVEL_ICONS, ROUND_TYPES, BUZZER_SOURCES, BUZZ_DELAYS, THEMES, AVATARS, TEAM_PRESETS, CHOICES_BY_LEVEL, shuffle, cleanName };

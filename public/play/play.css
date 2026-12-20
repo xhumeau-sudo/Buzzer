@@ -129,3 +129,32 @@ input[type=text]:focus { outline: none; border-color: var(--gold); }
 
 html[data-bg] .sub, html[data-bg] .q-head, html[data-bg] .status { color: var(--text); text-shadow: 0 1px 6px #000a; }
 html[data-bg] .q-text, html[data-bg] h1:not(.brand), html[data-bg] h2 { text-shadow: 0 2px 8px #000a; }
+
+/* ---------- Bonus et jokers ---------- */
+.jokers { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.joker { display: flex; align-items: center; gap: 12px; text-align: left; background: var(--card); color: var(--text); border: 2px solid var(--line); border-radius: 14px; padding: 10px 14px; font: inherit; cursor: pointer; }
+.joker .emoji { font-size: 26px; flex: none; width: 1.6em; text-align: center; }
+.joker b { display: block; font-size: 16px; }
+.joker small { display: block; color: var(--muted); font-size: 13px; }
+.joker.armed { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 18%, var(--card)); }
+.joker:disabled { opacity: .75; cursor: default; }
+.badges { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.badge { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 4px 12px; font-weight: 800; font-size: 13px; background: var(--card); border: 2px solid var(--line); }
+.badge.big { font-size: 16px; padding: 8px 16px; }
+.badge.gold { border-color: #f5c24c; color: #f5c24c; animation: shine 1.6s ease-in-out infinite; }
+.badge.finale { border-color: #ff7a45; color: #ff9a6b; }
+.badge.dbl, .badge.bet { border-color: var(--gold); }
+.badge.steal { border-color: #b18cff; }
+@keyframes shine { 50% { box-shadow: 0 0 14px #f5c24c88; } }
+.choice.gone { display: none; }
+.extras { display: flex; flex-direction: column; gap: 4px; }
+.extra { display: flex; gap: 8px; align-items: center; background: var(--card); border-radius: 10px; padding: 6px 12px; font-weight: 700; }
+.extra span:nth-child(2) { flex: 1; }
+.extra.plus b { color: var(--green); }
+.extra.minus b { color: var(--red); }
+.bets { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; }
+.bet { background: var(--card); color: var(--text); border: 2px solid var(--line); border-radius: 16px; padding: 14px 8px; font: inherit; cursor: pointer; }
+.bet b { display: block; font-size: 22px; }
+.bet small { color: var(--muted); }
+.bet.on { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 20%, var(--card)); }
+.bet:disabled { opacity: .4; }

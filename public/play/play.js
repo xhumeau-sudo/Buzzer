@@ -1,7 +1,7 @@
 /* Buzzer — écran téléphone (manette) */
 (function () {
   'use strict';
-  const { $, esc, LEVELS, LEVEL_ORDER, fmt } = Buzzer;
+  const { $, $$, esc, LEVELS, LEVEL_ORDER, fmt } = Buzzer;
 
   const app = $('#app');
   const socket = Buzzer.connect({ role: 'player' });
@@ -159,14 +159,86 @@
     $('#bar').classList.remove('hidden');
     $('#meAvatar').textContent = s.me.avatar;
     $('#meName').textContent = s.me.name;
-    $('#meScore').textContent = fmt(s.me.score) + ' pts';
+    $('#meScore').textContent = (s.me.streak >= 3 ? `🔥${s.me.streak} · ` : '') + fmt(s.me.score) + ' pts';
 
     const q = s.question;
-    const key = JSON.stringify([s.phase, s.round && s.round.index, q && q.id, q && q.myAnswer, q && q.buzz && [q.buzz.current, q.buzz.excludedMe], s.me.level, s.me.team, s.mode, s.paused, s.phase === 'scores' || s.phase === 'final' ? [s.me.rank, s.me.score] : 0]);
+    const key = JSON.stringify([s.phase, s.round && s.round.index, q && q.id, q && q.myAnswer, q && q.buzz && [q.buzz.current, q.buzz.excludedMe], s.me.level, s.me.team, s.mode, s.paused, s.phase === 'scores' || s.phase === 'final' || s.phase === 'bet' ? [s.me.rank, s.me.score] : 0,
+      s.me.jokers, s.me.armedDouble, s.me.betShare, q && [q.removed, q.stealing], s.bonuses, s.announce]);
     if (key === renderedKey) return;
     renderedKey = key;
     cancelAnimationFrame(rafId);
-    ({ lobby: viewLobby, intro: viewIntro, question: viewQuestion, reveal: viewReveal, scores: viewScores, final: viewFinal }[s.phase] || viewLobby)();
+    ({ lobby: viewLobby, intro: viewIntro, bet: viewBet, question: viewQuestion, reveal: viewReveal, scores: viewScores, final: viewFinal }[s.phase] || viewLobby)();
+  }
+
+  // ---------- Jokers ----------
+  const JOKER_INFO = {
+    double: { icon: '💰', label: 'Double mise', hint: 'Juste : ×2 · Faux : −300' },
+    fifty: { icon: '✂️', label: '50/50', hint: 'Retire la moitié des mauvaises réponses' },
+    steal: { icon: '🦹', label: 'Vol', hint: 'Juste : tu prends 200 pts au joueur devant toi' },
+  };
+  // Les jokers utilisables à ce moment : la double mise avant la question, le 50/50 et le vol pendant.
+  function jokersHtml(during) {
+    const s = state;
+    const b = s.bonuses || {};
+    const kinds = during ? ['fifty', 'steal'] : ['double'];
+    const items = kinds.filter((k) => b[k]).map((k) => {
+      const n = s.me.jokers[k] || 0;
+      const q = s.question;
+      const armed = k === 'double' ? s.me.armedDouble : k === 'steal' ? q && q.stealing : q && q.removed && q.removed.length;
+      const blocked = k === 'fifty' && q && q.buzz;
+      if (!n && !armed) return '';
+      if (blocked) return '';
+      return `<button type="button" class="joker ${armed ? 'armed' : ''}" data-joker="${k}" ${during && armed ? 'disabled' : ''}>
+        <span class="emoji">${JOKER_INFO[k].icon}</span><span><b>${JOKER_INFO[k].label}${n > 1 ? ` ×${n}` : ''}</b><small>${armed ? (k === 'double' ? 'Activée pour la prochaine question · touche pour annuler' : 'Activé !') : JOKER_INFO[k].hint}</small></span></button>`;
+    }).join('');
+    return items ? `<div class="jokers">${items}</div>` : '';
+  }
+  app.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-joker]');
+    if (!b || b.disabled) return;
+    b.disabled = true;
+    Buzzer.vibrate(30);
+    const r = await Buzzer.emit(socket, 'joker', { kind: b.dataset.joker });
+    if (!r.ok) { Buzzer.toast(r.error || 'Joker indisponible'); b.disabled = false; }
+  });
+
+  function badges() {
+    const q = state.question;
+    if (!q) return '';
+    const out = [];
+    if (q.gold) out.push('<span class="badge gold">⭐ Question en or ×2</span>');
+    if (q.finale) out.push('<span class="badge finale">🏁 Finale ×3</span>');
+    if (q.doubled) out.push('<span class="badge dbl">💰 Double mise</span>');
+    if (q.stealing) out.push('<span class="badge steal">🦹 Vol activé</span>');
+    if (q.bet && state.me.bet) out.push(`<span class="badge bet">🎲 Mise : ${fmt(state.me.bet)} pts</span>`);
+    return out.length ? `<div class="badges">${out.join('')}</div>` : '';
+  }
+
+  function extrasHtml() {
+    const q = state.question;
+    const ex = (q && q.extras) || [];
+    if (!ex.length) return '';
+    return `<div class="extras">${ex.map((x) => `<div class="extra ${x.pts > 0 ? 'plus' : x.pts < 0 ? 'minus' : ''}"><span class="emoji">${esc(x.icon)}</span><span>${esc(x.label)}</span><b>${x.pts > 0 ? '+' : ''}${x.pts ? fmt(x.pts) : ''}</b></div>`).join('')}</div>`;
+  }
+
+  function viewBet() {
+    const sc = state.me.score;
+    const shares = [[0, 'Rien'], [0.1, '10 %'], [0.25, '25 %'], [0.5, '50 %']];
+    app.innerHTML = `<div class="center">
+      <div class="big emoji">🎲</div>
+      <h1>Pari final</h1>
+      <p class="sub">Dernière question ! Mise une part de tes ${fmt(sc)} points : tu la gagnes si tu réponds juste, tu la perds sinon.</p>
+      <div class="bets">${shares.map(([v, l]) => `<button type="button" class="bet ${state.me.betShare === v ? 'on' : ''}" data-bet="${v}" ${sc || !v ? '' : 'disabled'}><b>${l}</b><small>${v ? fmt(Math.round(sc * v)) + ' pts' : 'je ne mise pas'}</small></button>`).join('')}</div>
+      <div class="bar-time" id="time"><i></i></div>
+    </div>`;
+    app.querySelector('.bets').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-bet]');
+      if (!b || b.disabled) return;
+      Buzzer.vibrate(30);
+      const r = await Buzzer.emit(socket, 'bet', { share: Number(b.dataset.bet) });
+      if (!r.ok) Buzzer.toast(r.error || 'Mise impossible');
+    });
+    timeLoop();
   }
 
   function teamTag() {
@@ -201,13 +273,25 @@
       <h1>${esc(r.label)}</h1>
       ${r.theme ? `<span class="tag">${esc(r.theme)}</span>` : ''}
       <p class="sub">${esc(how)}</p>
+      ${state.finaleRound ? '<span class="badge finale big">🏁 Manche finale : points triplés !</span>' : ''}
+      ${announceHtml()}
+      ${r.type === 'buzzer' ? '' : jokersHtml(false)}
     </div>`;
+  }
+
+  function announceHtml() {
+    const a = state.announce;
+    if (!a || a.type !== 'remontada') return '';
+    const mine = a.players.find((p) => p.id === state.me.id);
+    return mine
+      ? `<div class="verdict ok"><span class="emoji">🚀</span><b>Remontada !</b><small>Tu reçois un joker ${esc(JOKER_INFO[mine.joker].label)} en plus pour revenir dans la course.</small></div>`
+      : `<p class="sub">🚀 Remontada : ${a.players.map((p) => esc(p.name)).join(', ')} reçoivent un joker.</p>`;
   }
 
   function head() {
     const r = state.round;
     return `<div class="q-head"><span>${esc(r.icon)} ${esc(r.label)}</span><span>${state.question && state.question.difficulty ? `<span class="stars">${'★'.repeat(state.question.difficulty)}</span> ` : ''}Question ${r.question}/${r.count}</span></div>
-      <div class="bar-time" id="time"><i></i></div>`;
+      <div class="bar-time" id="time"><i></i></div>${badges()}`;
   }
 
   function choicesHtml(q, cls) {
@@ -217,7 +301,9 @@
       const classes = ['choice', 'choice-' + (i % 8)];
       if (q.myAnswer === i) classes.push('mine');
       if (q.correct === i) classes.push('good');
-      return `<button type="button" class="${classes.join(' ')}" data-i="${i}"><span class="shape"></span><span>${esc(c)}</span></button>`;
+      const gone = (q.removed || []).includes(i);
+      if (gone) classes.push('gone');
+      return `<button type="button" class="${classes.join(' ')}" data-i="${i}" ${gone ? 'disabled' : ''}><span class="shape"></span><span>${esc(c)}</span></button>`;
     }).join('')}</div>`;
   }
 
@@ -228,12 +314,14 @@
     app.innerHTML = `${head()}
       <p class="q-text">${esc(q.text)}</p>
       ${choicesHtml(q, answered ? 'locked' : '')}
-      <div class="status" id="status">${answered ? '✅ Réponse enregistrée' : state.paused ? '⏸ Pause' : ''}</div>`;
+      <div class="status" id="status">${answered ? '✅ Réponse enregistrée' : state.paused ? '⏸ Pause' : ''}</div>
+      ${answered ? '' : jokersHtml(true)}`;
     fitChoices();
     if (!answered) {
       $('#choices').addEventListener('click', async (e) => {
         const b = e.target.closest('.choice');
-        if (!b || $('#choices').classList.contains('locked') || state.paused) return;
+        if (!b || b.disabled || $('#choices').classList.contains('locked') || state.paused) return;
+        $$('.jokers').forEach((j) => j.remove());
         $('#choices').classList.add('locked');
         b.classList.add('mine');
         Buzzer.vibrate(40);
@@ -273,7 +361,8 @@
     app.innerHTML = `${head()}
       <p class="q-text" style="text-align:center">${esc(q.text)}</p>
       <div class="buzz-wrap"><button class="buzz" id="buzz" type="button" ${disabled ? 'disabled' : ''}><span id="buzzLabel">${esc(label)}</span><small id="buzzSub">${esc(sub)}</small></button></div>
-      <div class="status" id="status">${esc(status)}</div>`;
+      <div class="status" id="status">${esc(status)}</div>
+      ${b.current || b.excludedMe ? '' : jokersHtml(true)}`;
     const btn = $('#buzz');
     const press = async (e) => {
       e.preventDefault();
@@ -293,16 +382,17 @@
     if (q.buzz) {
       if (q.points) verdict = `<div class="verdict ok"><span class="emoji">🎉</span><b>Bravo ! +${fmt(q.points)}</b></div>`;
       else verdict = `<div class="verdict none"><span class="emoji">🔔</span><b>${esc(q.answerLabel || '')}</b><small>C’était la bonne réponse</small></div>`;
-      app.innerHTML = `${head()}<div class="center">${verdict}<p class="sub">Regarde la télé…</p></div>`;
+      app.innerHTML = `${head()}<div class="center">${verdict}${extrasHtml()}<p class="sub">Regarde la télé…</p></div>${jokersHtml(false)}`;
       $('#time').classList.add('hidden');
       return;
     }
     if (q.myAnswer === null) verdict = '<div class="verdict none"><span class="emoji">⏰</span><b>Trop tard !</b><small>Tu n’as pas répondu à temps</small></div>';
     else if (q.myAnswer === q.correct) verdict = `<div class="verdict ok"><span class="emoji">🎉</span><b>Bravo ! +${fmt(q.points)}</b></div>`;
     else verdict = `<div class="verdict ko"><span class="emoji">😬</span><b>Raté !</b><small>La bonne réponse : ${esc(q.choices[q.correct])}</small></div>`;
-    app.innerHTML = `${head()}${verdict}
+    app.innerHTML = `${head()}${verdict}${extrasHtml()}
       ${choicesHtml(q, 'locked revealed')}
-      ${q.info ? `<p class="info">${Buzzer.infoHtml(q.info, q.infoType)}</p>` : ''}`;
+      ${q.info ? `<p class="info">${Buzzer.infoHtml(q.info, q.infoType)}</p>` : ''}
+      ${jokersHtml(false)}`;
     fitChoices();
     $('#time').classList.add('hidden');
   }
@@ -320,6 +410,7 @@
       <span class="tag">${fmt(state.me.score)} points</span>
       ${t ? `<span class="tag" style="border-color:${esc(t.color)}">Équipe ${esc(t.name)} : ${fmt(t.score)} pts</span>` : ''}
       <p class="sub">Le classement est sur la télé.</p>
+      ${jokersHtml(false)}
     </div>`;
   }
 
@@ -337,17 +428,17 @@
   function timeLoop() {
     cancelAnimationFrame(rafId);
     const step = () => {
-      if (!state || state.phase !== 'question') return;
+      if (!state || (state.phase !== 'question' && state.phase !== 'bet')) return;
       const bar = $('#time');
       const q = state.question;
-      const total = state.questionMs || 20000;
+      const total = state.phase === 'bet' ? 15000 : state.questionMs || 20000;
       const rem = Buzzer.remainingMs(state);
       if (bar && rem != null) {
         bar.firstElementChild.style.transform = `scaleX(${Math.min(1, rem / total)})`;
         bar.classList.toggle('low', rem <= 5000);
       }
       const btn = $('#buzz');
-      if (btn && q.buzz && !q.buzz.current && !q.buzz.excludedMe) {
+      if (btn && q && q.buzz && !q.buzz.current && !q.buzz.excludedMe) {
         const wait = q.buzz.unlockAt - Buzzer.now();
         const locked = wait > 0 || state.paused;
         btn.disabled = locked;
