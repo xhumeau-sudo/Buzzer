@@ -344,7 +344,7 @@
   // ---------- Onglet Réglages ----------
   function renderSetup() {
     const s = state;
-    const key = JSON.stringify([draft, dirty, s.phase, s.availability, s.themes, s.counts, s.wifi, s.deezer, s.theme, s.background, s.backgrounds, s.flagged]);
+    const key = JSON.stringify([draft, dirty, s.phase, s.availability, s.themes, s.counts, s.deezer, s.theme, s.background, s.backgrounds, s.flagged]);
     if (key === keys.setup) return;
     // On évite de reconstruire le formulaire pendant la saisie.
     const active = document.activeElement;
@@ -446,15 +446,6 @@
         <p class="hint">${dz.online === false ? '⚠️ Deezer est injoignable : seuls tes MP3 du dossier « blindtest » sont utilisés.' : dz.online ? `Deezer connecté : ${dz.tracks} extraits prêts.` : 'Recherche des extraits Deezer en cours…'}</p>
         <button type="button" class="btn ghost sm" data-act="reload">Recharger le contenu (après ajout de fichiers)</button>
       </div>
-
-      <form class="card" id="wifiForm">
-        <h2>Wi-Fi pour les invités</h2>
-        <p class="hint">Affiche sur la télé un QR code qui connecte les téléphones au Wi-Fi sans taper le mot de passe.</p>
-        <label class="field">Nom du réseau<input id="ssid" maxlength="64" value="${esc(s.wifi.ssid)}" autocomplete="off" autocapitalize="off"></label>
-        <label class="field">Mot de passe<input id="wpass" maxlength="64" value="${esc(s.wifi.password)}" autocomplete="off" autocapitalize="off"></label>
-        <div class="grid2"><button class="btn sm">Enregistrer le Wi-Fi</button><button type="button" class="btn ghost sm" id="wifiOff" ${s.wifi.ssid ? '' : 'disabled'}>Ne plus l’afficher</button></div>
-      </form>
-
       <form class="card" id="pinForm">
         <h2>Code animateur</h2>
         <label class="field">Nouveau code (4 à 8 chiffres)<input id="newPin" inputmode="numeric" pattern="\\d{4,8}" maxlength="8" autocomplete="off" required></label>
@@ -495,8 +486,6 @@
     else if (t.id === 'saveCfg') {
       const ok = await act('config', { ...draft, teamNames: draft.teamNames.slice(0, draft.teamCount) });
       if (ok) { dirty = false; keys.setup = ''; Buzzer.toast('Réglages enregistrés'); renderSetup(); }
-    } else if (t.id === 'wifiOff') {
-      if (await act('wifi', { ssid: '', password: '' })) Buzzer.toast('QR code Wi-Fi retiré de la télé');
     }
   });
   setup.addEventListener('change', (e) => {
@@ -534,10 +523,7 @@
   });
   setup.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (e.target.id === 'wifiForm') {
-      document.activeElement.blur();
-      if (await act('wifi', { ssid: $('#ssid').value.trim(), password: $('#wpass').value })) Buzzer.toast('Wi-Fi enregistré : le QR code est sur la télé');
-    } else if (e.target.id === 'pinForm') {
+    if (e.target.id === 'pinForm') {
       const pin = $('#newPin').value.trim();
       document.activeElement.blur();
       if (await act('pin', { pin })) { Buzzer.storage.set('pin', pin); Buzzer.toast('Code animateur changé'); $('#newPin').value = ''; }
