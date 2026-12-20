@@ -1256,7 +1256,8 @@ class Game {
     if (Array.isArray(mode)) {
       const first = shuffle(mode.slice(), this.rnd);
       const gap = (d) => Math.min(...mode.map((m) => Math.abs(m - d)));
-      const rest = DIFFICULTIES.filter((d) => !mode.includes(d)).sort((a, b) => gap(a) - gap(b));
+      // L'expert ne sert de repli qu'en dernier : il ne s'invite pas si l'animateur ne l'a pas coché.
+      const rest = DIFFICULTIES.filter((d) => !mode.includes(d)).sort((a, b) => (a === 4) - (b === 4) || gap(a) - gap(b));
       return [...first, ...rest];
     }
     let target = mode;
@@ -1265,7 +1266,8 @@ class Game {
       const total = this.rounds.reduce((n, r) => n + r.count, 0) || 1;
       target = Math.min(3, 1 + Math.floor((done / total) * 3));
     }
-    return DIFFICULTIES.slice().sort((a, b) => Math.abs(a - target) - Math.abs(b - target) || b - a);
+    if (target === 4) return [4, 3, 2, 1];
+    return [...[1, 2, 3].sort((a, b) => Math.abs(a - target) - Math.abs(b - target) || b - a), 4];
   }
 
   pick(list, filter) {
