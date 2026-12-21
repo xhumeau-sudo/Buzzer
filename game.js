@@ -4,6 +4,8 @@
  * Aucune dépendance réseau : le serveur s'abonne aux changements via onChange.
  */
 
+const crypto = require('crypto');
+
 const LEVELS = ['enfant', 'ado', 'adulte'];
 const LEVEL_LABELS = { enfant: 'Enfants', ado: 'Ados', adulte: 'Adultes' };
 const LEVEL_ICONS = { enfant: '🧸', ado: '🎧', adulte: '👔' };
@@ -130,7 +132,7 @@ function shuffle(arr, rnd = Math.random) {
 function uid(n = 10) {
   const c = 'abcdefghijkmnpqrstuvwxyz23456789';
   let s = '';
-  for (let i = 0; i < n; i++) s += c[Math.floor(Math.random() * c.length)];
+  for (let i = 0; i < n; i++) s += c[crypto.randomInt(c.length)];
   return s;
 }
 
@@ -161,6 +163,7 @@ class Game {
     this.bonusConfig = Object.fromEntries(Object.keys(BONUSES).map((k) => [k, true]));
     this.bonusesOn = true; // interrupteur général : partie avec ou sans bonus
     this.rounds = this.defaultRounds();
+    this.roundsChosen = false; // l'animateur a enregistré ses propres manches
     this.used = new Set();
     this.fx = []; // moments spéciaux à animer sur la télé (jokers, pouvoirs de l'animateur…)
     this.fxSeq = this.now(); // croissant même après un redémarrage du serveur (la télé reste ouverte)
@@ -218,6 +221,13 @@ class Game {
     if (av.images) r.push({ type: 'images', count: 6, theme: '' });
     r.push({ type: 'culture', count: 8, theme: 'Noël' });
     return r;
+  }
+
+  // Le blind test arrive après le démarrage (recherche Deezer) : on complète alors les manches proposées par défaut.
+  refreshDefaultRounds() {
+    if (this.roundsChosen || this.phase !== 'lobby') return;
+    this.rounds = this.defaultRounds();
+    this.changed('config');
   }
 
   setConfig({ mode, teamCount, teamNames, rounds, autoAdvance, choiceCounts, buzzDelays, themesOff, difficulty, answerTime, bonuses, bonusesOn, challengeTime, familyPrompts } = {}) {
@@ -282,6 +292,7 @@ class Game {
         .slice(0, 12);
       if (!clean.length) throw new Error('Il faut au moins une manche.');
       this.rounds = clean;
+      this.roundsChosen = true;
     }
     if (this.mode === 'equipes') for (const p of this.players.values()) if (!p.team) p.team = this.smallestTeam();
     this.changed('config');
@@ -329,8 +340,10 @@ class Game {
     const p = this.players.get(id);
     if (!p) return;
     p.connected = false;
+    this.passBombFrom(id);
     this.changed('players');
     this.checkAllAnswered();
+    this.checkAllCollected();
   }
 
   updatePlayer(id, patch = {}) {
@@ -358,9 +371,19 @@ class Game {
 
   kick(id) {
     this.players.delete(id);
-    if (this.current) delete this.current.answers[id];
+    const q = this.current;
+    if (q) delete q.answers[id];
+    this.passBombFrom(id);
+    // Il avait la main au buzzer : le chrono repart pour les autres.
+    if (q && q.buzz && q.buzz.current === id && this.phase === 'question') this.resumeAfterBuzz();
+    const c = this.challenge;
+    if (c && c.step !== 'done') {
+      if (c.playerId === id) this.stopChallenge();
+      else if (c.buzz.current === id) this.resumeChallenge();
+    }
     this.changed('players');
     this.checkAllAnswered();
+    this.checkAllCollected();
   }
 
   activePlayers() {
@@ -579,6 +602,17 @@ class Game {
     return { id: uid(6), qid: x.id, text: x.q, theme: x.theme, choices: order.map((i) => x.choices[i]), correct: order.indexOf(x.answer) };
   }
 
+  // Le porteur part, se déconnecte ou est gelé : la bombe saute chez un autre joueur présent.
+  passBombFrom(playerId) {
+    const q = this.current;
+    if (!q || q.type !== 'bombe' || this.phase !== 'question' || q.holder !== playerId) return;
+    const pool = this.activePlayers().filter((x) => x.id !== playerId && !q.frozen.has(x.id));
+    if (!pool.length) return;
+    const next = pool[Math.floor(this.rnd() * pool.length)];
+    q.holder = next.id;
+    q.sub = this.bombQuestion(next);
+  }
+
   bombAnswer(playerId, choice) {
     const q = this.current;
     if (q.holder !== playerId) return { ok: false, reason: 'invalid' };
@@ -639,6 +673,13 @@ class Game {
     fam.answers = fam.answers.filter((a) => a.playerId !== playerId);
     fam.answers.push({ playerId, name: p.name, prompt: fam.prompts[playerId], text: t, used: false });
     this.changed('collect');
+    this.checkAllCollected();
+  }
+
+  // Tous les joueurs présents ont répondu en secret : on passe aux questions.
+  checkAllCollected() {
+    const fam = this.family;
+    if (this.phase !== 'collect' || !fam || this.paused) return;
     const active = this.activePlayers();
     if (active.length && active.every((x) => fam.answers.some((a) => a.playerId === x.id))) {
       this.clearTimer();
@@ -696,7 +737,7 @@ class Game {
     if (!p) throw new Error('Joueur introuvable.');
     const q = this.current;
     if (q && this.phase === 'question' && !q.answers[playerId]) {
-      if (q.frozen.has(playerId)) q.frozen.delete(playerId); else { q.frozen.add(playerId); this.pushFx('freeze', { playerId, when: 'now' }); }
+      if (q.frozen.has(playerId)) q.frozen.delete(playerId); else { q.frozen.add(playerId); this.passBombFrom(playerId); this.pushFx('freeze', { playerId, when: 'now' }); }
       this.changed('players');
       this.checkAllAnswered();
       return q.frozen.has(playerId) ? 'now' : 'off';
@@ -718,7 +759,9 @@ class Game {
       if (q.doubles.has(p.id)) p.jokers.double++;
       if (q.fifty[p.id]) p.jokers.fifty++;
       if (q.steals.has(p.id)) p.jokers.steal++;
+      p.challengeStake = 0; // le bonus à miser venait de cette question
     }
+    this.pendingChallenge = null;
     q.answers = {};
     q.extras = {};
     q.events = [];
@@ -824,12 +867,20 @@ class Game {
     c.buzz.current = null;
     if (ok) return this.finishChallenge(true, id);
     c.buzz.excluded.push(id);
+    this.resumeChallenge();
+    return undefined;
+  }
+
+  // Plus personne ne propose de réponse : le chrono du défi repart où il s'était arrêté.
+  resumeChallenge() {
+    const c = this.challenge;
+    c.buzz.current = null;
     const rem = c.buzz.frozenRemaining || 0;
+    this.clearTimer();
     this.paused = false;
     this.phaseEndsAt = this.now() + rem;
     this.timer = this.timers.setTimeout(() => this.next(), rem);
     this.changed('buzz');
-    return undefined;
   }
 
   // Fin du défi : trouvé (le joueur double sa mise, celui qui a trouvé gagne aussi) ou raté.
@@ -1060,6 +1111,7 @@ class Game {
   // ---------- Déroulement ----------
   resetRun() {
     this.clearTimer();
+    this.rounds = this.rounds.filter((r) => !r.surprise); // les buzzers surprise ne valent que pour leur partie
     this.phase = 'lobby'; // lobby | intro | question | reveal | scores | final
     this.roundIndex = -1;
     this.questionIndex = -1;
@@ -1134,9 +1186,17 @@ class Game {
   }
 
   finish() {
+    this.closeExtras();
     this.awards = this.computeAwards();
     this.current = null;
     this.setPhase('final', null);
+  }
+
+  // Fin de manche ou de partie : un cadeau pas encore ouvert est gardé, un défi en cours s'arrête.
+  closeExtras() {
+    for (const p of this.players.values()) { if (p.gift) this.giftChoose(p.id, 'keep'); p.challengeStake = 0; }
+    this.challenge = null;
+    this.pendingChallenge = null;
   }
 
   // Avance d'une étape (bouton « Suivant » de l'animateur ou fin de minuterie).
@@ -1171,7 +1231,9 @@ class Game {
   skipRound() {
     if (this.phase === 'lobby' || this.phase === 'final') return;
     this.paused = false;
+    if (this.phase === 'rules') { this.next(); return; } // aucune manche commencée : on passe juste la vidéo
     this.clearTimer();
+    this.closeExtras();
     this.setPhase('scores', SCORES_MS);
   }
 
@@ -1331,8 +1393,10 @@ class Game {
     }
 
     if (round.type === 'bombe') {
-      const active = this.activePlayers();
-      if (!active.length) return null;
+      const present = this.activePlayers();
+      if (!present.length) return null;
+      const free = present.filter((p) => !this.freezeNext.has(p.id)); // un joueur gelé ne pourrait pas la passer
+      const active = free.length ? free : present;
       const holder = active[Math.floor(this.rnd() * active.length)];
       const fuse = BOMB_MIN_MS + Math.floor(this.rnd() * (BOMB_MAX_MS - BOMB_MIN_MS));
       const q = { ...base, holder: holder.id, fuse, passes: [], exploded: null, variants: { adulte: { qid: 'bombe', theme: '', text: 'La bombe', choices: [], correct: null, info: '' } } };
@@ -1586,8 +1650,9 @@ class Game {
     const id = q.buzz.current;
     const p = this.players.get(id);
     const remaining = q.buzz.frozenRemaining || 0;
-    q.buzz.current = null;
+    this.paused = false; // le verdict relance la partie
     if (ok) {
+      q.buzz.current = null;
       const base = POINTS_BASE + POINTS_SPEED * (remaining / q.duration);
       const points = Math.round(base * this.multiplier(q, id));
       q.answers[id] = { choice: null, correct: true, points, base, ms: q.buzz.at - q.startedAt, level: p ? p.level : 'adulte' };
@@ -1596,21 +1661,30 @@ class Game {
     }
     q.answers[id] = { choice: null, correct: false, points: 0, ms: q.buzz.at - q.startedAt, level: p ? p.level : 'adulte' };
     q.buzz.excluded.push(id);
-    // Le chrono repart là où il s'était arrêté ; le temps passé à répondre ne compte pas.
-    q.startedAt += this.now() - q.buzz.at;
-    this.phaseEndsAt = this.now() + remaining;
-    this.timer = this.timers.setTimeout(() => this.next(), remaining);
-    this.changed('buzz');
+    this.resumeAfterBuzz();
     this.checkAllAnswered();
     return undefined;
   }
 
+  // Le chrono repart là où il s'était arrêté ; le temps passé à répondre ne compte pas.
+  resumeAfterBuzz() {
+    const q = this.current;
+    const remaining = q.buzz.frozenRemaining || 0;
+    q.buzz.current = null;
+    this.clearTimer();
+    this.paused = false;
+    q.startedAt += this.now() - q.buzz.at;
+    this.phaseEndsAt = this.now() + remaining;
+    this.timer = this.timers.setTimeout(() => this.next(), remaining);
+    this.changed('buzz');
+  }
+
   pause() {
-    if (this.paused || !['intro', 'bet', 'collect', 'question', 'reveal', 'scores', 'challenge'].includes(this.phase)) return;
+    if (this.paused || !['rules', 'intro', 'bet', 'collect', 'question', 'reveal', 'scores', 'challenge'].includes(this.phase)) return;
     if (this.phase === 'challenge' && this.challenge && this.challenge.buzz.current) { this.paused = true; this.changed('phase'); return; }
     this.paused = true;
     const q = this.current;
-    if (this.phase === 'question' && q && q.buzz && q.buzz.current) return; // déjà figé : l'animateur tranche d'abord
+    if (this.phase === 'question' && q && q.buzz && q.buzz.current) { this.changed('phase'); return; } // chrono déjà figé : l'animateur tranche d'abord
     this.pausedRemaining = this.phaseEndsAt ? Math.max(0, this.phaseEndsAt - this.now()) : null;
     this.clearTimer();
     this.changed('phase');
@@ -1621,12 +1695,14 @@ class Game {
     this.paused = false;
     const rem = this.pausedRemaining;
     this.pausedRemaining = null;
+    const b = this.phase === 'question' && this.current ? this.current.buzz : this.phase === 'challenge' && this.challenge ? this.challenge.buzz : null;
+    if (b && b.current) { this.changed('phase'); return; } // le verdict relancera le chrono
     if (this.phase === 'question' && this.current) {
       // On décale le départ pour que les points de vitesse restent justes.
       const elapsedBefore = this.current.duration - (rem || 0);
       this.current.startedAt = this.now() - elapsedBefore;
     }
-    if (rem !== null && (this.autoAdvance || ['question', 'intro', 'bet', 'challenge', 'collect'].includes(this.phase))) {
+    if (rem !== null && (this.autoAdvance || ['question', 'intro', 'rules', 'bet', 'challenge', 'collect'].includes(this.phase))) {
       this.phaseEndsAt = this.now() + rem;
       this.timer = this.timers.setTimeout(() => this.next(), rem);
     } else {
@@ -1638,6 +1714,7 @@ class Game {
   setPhase(phase, ms) {
     this.clearTimer();
     this.phase = phase;
+    this.pausedRemaining = null;
     // La question et l'intro avancent toujours seules ; le reste suit le mode automatique.
     const timed = ms && (['question', 'intro', 'rules', 'bet', 'challenge', 'collect'].includes(phase) || this.autoAdvance);
     this.phaseEndsAt = timed ? this.now() + ms : null;

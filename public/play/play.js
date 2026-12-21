@@ -36,6 +36,8 @@
     if (token) {
       const r = await Buzzer.emit(socket, 'resume', { token });
       if (r.ok) { joined = true; return; }
+      // Réseau trop lent : on garde sa place et on réessaie, au lieu de perdre ses points.
+      if (!r.gone) { if (socket.connected) socket.disconnect().connect(); return; }
       Buzzer.storage.del('token');
     }
     joined = false;
@@ -212,7 +214,12 @@
     if (key === renderedKey) return;
     renderedKey = key;
     cancelAnimationFrame(rafId);
+    // Un texte en cours de saisie survit à un changement d'écran (joker offert, pause…).
+    const typing = $('#famText') || $('#bluffText');
+    const draft = typing && { id: typing.id, text: typing.value, focus: document.activeElement === typing, ctx: s.phase + (q ? q.id : '') };
     ({ lobby: viewLobby, rules: viewRules, intro: viewIntro, bet: viewBet, collect: viewCollect, challenge: viewChallenge, question: viewQuestion, reveal: viewReveal, scores: viewScores, final: viewFinal }[s.phase] || viewLobby)();
+    const again = draft && draft.ctx === s.phase + (q ? q.id : '') && document.getElementById(draft.id);
+    if (again && draft.text) { again.value = draft.text; if (draft.focus) again.focus(); }
   }
 
   // ---------- Jokers ----------
@@ -483,7 +490,9 @@
       $('#time').classList.add('hidden');
       return;
     }
-    if (q.myAnswer === null) verdict = '<div class="verdict none"><span class="emoji">⏰</span><b>Trop tard !</b><small>Tu n’as pas répondu à temps</small></div>';
+    if (q.special && q.special.isAuthor) verdict = '<div class="verdict none"><span class="emoji">🤫</span><b>C’était ta réponse !</b><small>Regarde la télé pour voir qui t’a reconnu</small></div>';
+    else if (q.frozenMe) verdict = '<div class="verdict none"><span class="emoji">❄️</span><b>Tu étais gelé</b><small>Tu rejoues à la prochaine question</small></div>';
+    else if (q.myAnswer === null) verdict = '<div class="verdict none"><span class="emoji">⏰</span><b>Trop tard !</b><small>Tu n’as pas répondu à temps</small></div>';
     else if (q.myAnswer === q.correct) verdict = `<div class="verdict ok"><span class="emoji">🎉</span><b>Bravo ! +${fmt(q.points)}</b></div>`;
     else verdict = `<div class="verdict ko"><span class="emoji">😬</span><b>Raté !</b><small>La bonne réponse : ${esc(q.choices[q.correct])}</small></div>`;
     app.innerHTML = `${head()}${verdict}${extrasHtml()}${offerHtml()}

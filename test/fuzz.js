@@ -109,10 +109,12 @@ function run(seed, steps) {
   if (!['final', 'lobby'].includes(game.phase)) throw Object.assign(new TypeError('partie bloquée en phase ' + game.phase), { fuzz: `seed ${seed}` });
 }
 
+// node test/fuzz.js [nombre de parties] [première graine] : pratique pour répartir sur plusieurs processus.
 const SEEDS = Number(process.argv[2]) || 300;
+const FIRST = Number(process.argv[3]) || 1;
 let failed = 0;
 const seen = new Set();
-for (let seed = 1; seed <= SEEDS; seed++) {
+for (let seed = FIRST; seed < FIRST + SEEDS; seed++) {
   try { run(seed, 400); } catch (e) {
     failed++;
     const key = (e.stack || '').split('\n').slice(0, 3).join('|');

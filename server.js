@@ -78,9 +78,12 @@ function reloadContent() {
 }
 reloadContent();
 
+let deezerRun = 0;
 function resolveDeezer() {
   deezerTracks = [];
+  const run = ++deezerRun; // une nouvelle recherche remplace la précédente
   return deezer.resolveAll(content.loadPlaylist(), (t) => {
+    if (run !== deezerRun) return;
     const item = {
       id: `dz:${t.deezerId}`,
       src: `/media/deezer/${t.deezerId}`,
@@ -93,7 +96,9 @@ function resolveDeezer() {
     if (!flagged.has(item.id)) library.blindtest.push(item);
     scheduleBroadcast();
   }).then(() => {
+    if (run !== deezerRun) return;
     console.log(`[buzzer] Blind test : ${deezerTracks.length} morceaux Deezer prêts`);
+    game.refreshDefaultRounds();
     scheduleBroadcast();
   });
 }
@@ -127,7 +132,9 @@ for (const page of ['tv', 'play', 'admin']) {
 }
 // Raccourci facile à taper sur un téléphone.
 app.get('/j', (req, res) => res.redirect('/play'));
-app.use('/static', express.static(pub, { maxAge: '1h' }));
+// Pages, scripts et styles sont revérifiés à chaque ouverture : après une mise à jour, personne ne garde l'ancienne version.
+const fresh = { maxAge: '1h', setHeaders: (res, file) => { if (/\.(html|js|css)$/.test(file)) res.set('Cache-Control', 'no-cache'); } };
+app.use('/static', express.static(pub, fresh));
 app.get('/static/socket.io.min.js', (req, res) => res.sendFile(path.join(__dirname, 'node_modules', 'socket.io', 'client-dist', 'socket.io.min.js')));
 
 app.use('/media/images', express.static(path.join(DATA_DIR, 'images'), { maxAge: '1d', dotfiles: 'ignore' }));
@@ -136,8 +143,12 @@ app.use('/media/mystere', express.static(path.join(DATA_DIR, 'mystere'), { maxAg
 // Photo mystère prise par l'animateur depuis son téléphone (déjà réduite par la page).
 const MYSTERY_META = path.join(DATA_DIR, 'mystere', 'mystere.json');
 function readMysteryMeta() { try { const m = JSON.parse(fs.readFileSync(MYSTERY_META, 'utf8')); return Array.isArray(m) ? m : []; } catch { return []; } }
-app.post('/api/mystere', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '8mb' }), (req, res) => {
-  if (!isAdminPin(String(req.get('x-pin') || ''))) return res.status(403).json({ error: 'Code animateur incorrect.' });
+// Le code est vérifié (et les essais limités) avant de recevoir la photo.
+function requirePin(req, res, next) {
+  const err = checkPin(clientIp(req.socket.remoteAddress, req.headers), String(req.get('x-pin') || ''));
+  return err ? res.status(403).json({ error: err }) : next();
+}
+app.post('/api/mystere', requirePin, express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '8mb' }), (req, res) => {
   if (!Buffer.isBuffer(req.body) || req.body.length < 100) return res.status(400).json({ error: 'Image manquante.' });
   const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[req.get('content-type')] || 'jpg';
   const file = `photo-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`;
@@ -207,17 +218,27 @@ function isAdminPin(pin) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-// Limite les essais de code animateur.
+// Adresse du visiteur. Derrière le proxy inversé du NAS, toutes les connexions viennent du proxy :
+// la vraie adresse est la dernière ajoutée à X-Forwarded-For (ignorée si la connexion est directe depuis Internet).
+function clientIp(address, headers) {
+  const ip = String(address || '').replace(/^::ffff:/, '');
+  const local = /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|f[cd])/i.test(ip);
+  const last = local && String((headers && headers['x-forwarded-for']) || '').split(',').pop().trim();
+  return last || ip;
+}
+
+// Limite les essais de code animateur, par visiteur.
+const WRONG_PIN = 'Code animateur incorrect.';
 const pinFails = new Map();
-function checkPin(socket, pin) {
-  const ip = socket.handshake.address;
+function checkPin(ip, pin) {
   const f = pinFails.get(ip) || { n: 0, until: 0 };
   if (Date.now() < f.until) return 'Trop d’essais : réessaie dans une minute.';
   if (isAdminPin(pin)) { pinFails.delete(ip); return null; }
+  if (pinFails.size > 5000) for (const [k, v] of pinFails) if (Date.now() > v.until) pinFails.delete(k);
   f.n++;
   if (f.n >= 5) { f.until = Date.now() + 60000; f.n = 0; }
   pinFails.set(ip, f);
-  return 'Code animateur incorrect.';
+  return WRONG_PIN;
 }
 
 function broadcast() {
@@ -315,7 +336,12 @@ const ADMIN_ACTIONS = {
     game.changed('config');
   },
   kick: (d) => game.kick(d.id),
-  reload: () => { reloadContent(); resolveDeezer(); scheduleBroadcast(); },
+  reload: () => {
+    deezerTracks = []; // sinon chaque morceau Deezer serait compté deux fois
+    reloadContent();
+    resolveDeezer().catch((e) => console.warn('[deezer]', e.message));
+    scheduleBroadcast();
+  },
   pin: (d) => {
     const p = String(d.pin || '');
     if (!/^\d{4,8}$/.test(p)) throw new Error('Le code doit faire 4 à 8 chiffres.');
@@ -335,7 +361,7 @@ io.on('connection', (socket) => {
     socket.on('drawSync', (_, cb) => { if (typeof cb === 'function') cb(game.challenge && drawing.id === game.challenge.id ? { id: drawing.id, ops: drawing.ops } : { id: null, ops: [] }); });
     // Commandes clavier de la télé (télécommande du PC) : code animateur requis.
     socket.on('host', ({ pin, action } = {}, cb) => {
-      const err = checkPin(socket, pin);
+      const err = checkPin(clientIp(socket.handshake.address, socket.handshake.headers), pin);
       if (err) return typeof cb === 'function' && cb({ ok: false, error: err, badPin: true });
       if (!['next', 'pause', 'resume', 'start', 'judgeYes', 'judgeNo'].includes(action)) return typeof cb === 'function' && cb({ ok: false });
       return reply(cb, () => ADMIN_ACTIONS[action]());
@@ -346,8 +372,8 @@ io.on('connection', (socket) => {
   if (role === 'admin') {
     socket.data.role = 'admin-pending';
     socket.on('login', ({ pin } = {}, cb) => {
-      const err = checkPin(socket, pin);
-      if (err) return typeof cb === 'function' && cb({ ok: false, error: err });
+      const err = checkPin(clientIp(socket.handshake.address, socket.handshake.headers), pin);
+      if (err) return typeof cb === 'function' && cb({ ok: false, error: err, badPin: err === WRONG_PIN });
       socket.data.role = 'admin';
       socket.join('admin');
       if (typeof cb === 'function') cb({ ok: true });
@@ -365,14 +391,15 @@ io.on('connection', (socket) => {
   // Joueur
   socket.data.role = 'player';
   socket.on('join', (data = {}, cb) => reply(cb, () => {
-    const p = game.join(data);
+    // Double appui sur « Rejoindre » : on garde la place déjà prise par ce téléphone.
+    const p = game.players.get(socket.data.playerId) || game.join(data || {});
     socket.data.playerId = p.id;
     scheduleBroadcast();
     return { token: p.token, id: p.id };
   }));
   socket.on('resume', ({ token } = {}, cb) => {
     const p = token && [...game.players.values()].find((x) => x.token === token);
-    if (!p) return typeof cb === 'function' && cb({ ok: false });
+    if (!p) return typeof cb === 'function' && cb({ ok: false, gone: true });
     game.join({ token });
     socket.data.playerId = p.id;
     if (typeof cb === 'function') cb({ ok: true, id: p.id });

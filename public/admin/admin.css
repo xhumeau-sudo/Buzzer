@@ -31,7 +31,8 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--g
 .tabs button { background: var(--card); border: 2px solid transparent; border-radius: 12px; padding: 10px 4px; font-weight: 700; font-size: 15px; min-height: 44px; }
 .tabs button[aria-selected=true] { border-color: var(--gold); background: var(--card2); }
 main { padding: 8px 12px 32px; max-width: 760px; margin: 0 auto; }
-section { display: flex; flex-direction: column; gap: 12px; }
+section, #tab-game > div { display: flex; flex-direction: column; gap: 12px; }
+#tab-game > div:empty { display: none; }
 .row { display: flex; gap: 8px; align-items: center; }
 .row.wrap { flex-wrap: wrap; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

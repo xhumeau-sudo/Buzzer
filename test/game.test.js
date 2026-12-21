@@ -803,4 +803,171 @@ test('expert pour les ados et palmarès de fin', () => {
   assert.ok(awards.every((x) => x.name !== 'Bob'), 'aucun prix sans exploit');
 });
 
+console.log('Contrôle du 21 décembre : pannes corrigées');
+
+const buzzGame = (n = 2) => {
+  const { game, clock } = make();
+  const ps = Array.from({ length: n }, (_, i) => game.join({ name: 'P' + i, level: 'enfant' }));
+  game.setConfig({ rounds: [{ type: 'buzzer', count: 2, source: 'zoom' }] });
+  game.start();
+  until(game, clock, 'question');
+  return { game, clock, ps };
+};
+
+test('buzzer : le joueur qui a buzzé quitte la partie, la question continue', () => {
+  const { game, clock, ps } = buzzGame(3);
+  clock.advance(1000);
+  assert.ok(game.buzz(ps[0].id).ok);
+  game.kick(ps[0].id);
+  assert.strictEqual(game.current.buzz.current, null, 'plus personne n’a la main');
+  assert.ok(game.buzz(ps[1].id).ok, 'les autres peuvent buzzer');
+  game.judge(false);
+  clock.advance(60000);
+  assert.ok(game.questionIndex > 0 || game.phase !== 'question', 'le chrono est reparti');
+});
+
+test('buzzer : le verdict rendu pendant une pause ne bloque pas la partie', () => {
+  for (const ok of [true, false]) {
+    const { game, clock, ps } = buzzGame(2);
+    clock.advance(1000);
+    game.buzz(ps[0].id);
+    game.pause();
+    clock.advance(60000);
+    game.judge(ok);
+    game.resume();
+    assert.ok(game.phaseEndsAt, 'le chrono est de nouveau visible');
+    clock.advance(60000);
+    assert.ok(game.phase !== 'question' || game.questionIndex > 0, 'la partie avance après un verdict ' + ok);
+  }
+});
+
+test('buzzer : pause puis reprise pendant qu’un joueur répond, le verdict reste possible et le chrono juste', () => {
+  const { game, clock, ps } = buzzGame(2);
+  clock.advance(1000);
+  game.buzz(ps[0].id);
+  game.pause();
+  clock.advance(5000);
+  game.resume();
+  game.judge(true);
+  assert.ok(Math.abs(game.current.answers[ps[0].id].ms - 1000) < 5, 'temps de réaction : ' + game.current.answers[ps[0].id].ms);
+});
+
+test('défi : passer la manche ou terminer referme le défi, on peut en relancer un', () => {
+  const { game, clock } = make({ bonuses: ['challenge'] });
+  const [a, b] = ['A', 'B'].map((n) => game.join({ name: n, level: 'adulte' }));
+  game.setConfig({ rounds: [{ type: 'culture', count: 1 }, { type: 'culture', count: 1 }] });
+  game.start();
+  until(game, clock, 'intro');
+  game.hostChallenge(a.id);
+  game.skipRound();
+  assert.strictEqual(game.challenge, null);
+  game.hostChallenge(b.id);
+  assert.strictEqual(game.phase, 'challenge');
+  game.endGame();
+  assert.strictEqual(game.challenge, null);
+});
+
+test('défi : le joueur qui propose une réponse, ou celui qui dessine, quitte la partie', () => {
+  const { game, clock } = make({ bonuses: ['challenge'] });
+  const [a, b] = ['A', 'B', 'C'].map((n) => game.join({ name: n, level: 'adulte' }));
+  game.start();
+  until(game, clock, 'intro');
+  game.hostChallenge(a.id);
+  game.chooseChallengeMode(a.id, 'mime');
+  assert.ok(game.challengeBuzz(b.id).ok);
+  game.kick(b.id);
+  assert.strictEqual(game.challenge.buzz.current, null);
+  assert.ok(game.phaseEndsAt, 'le chrono du défi repart');
+  game.kick(a.id);
+  assert.strictEqual(game.challenge.step, 'done');
+});
+
+test('bombe : elle change de mains si son porteur part ou est gelé', () => {
+  for (const act of ['kick', 'disconnect', 'freeze']) {
+    const { game, clock } = make();
+    ['A', 'B', 'C'].forEach((n) => game.join({ name: n, level: 'ado' }));
+    game.setConfig({ rounds: [{ type: 'bombe', count: 1 }] });
+    game.start();
+    until(game, clock, 'question');
+    const h = game.current.holder;
+    game[act](h);
+    assert.notStrictEqual(game.current.holder, h, act);
+    assert.ok(game.players.get(game.current.holder).connected);
+  }
+  // Un joueur gelé d'avance ne reçoit pas la bombe.
+  for (let i = 0; i < 12; i++) {
+    const { game, clock } = make();
+    const [a] = ['A', 'B'].map((n) => game.join({ name: n, level: 'ado' }));
+    game.setConfig({ rounds: [{ type: 'bombe', count: 1 }] });
+    game.start();
+    game.freeze(a.id);
+    until(game, clock, 'question');
+    assert.notStrictEqual(game.current.holder, a.id);
+  }
+});
+
+test('buzzer surprise : la manche ajoutée disparaît à la partie suivante', () => {
+  const { game, clock } = make();
+  game.join({ name: 'A', level: 'adulte' });
+  const n = game.rounds.length;
+  game.start();
+  until(game, clock, 'intro');
+  game.surpriseBuzzer(3);
+  assert.strictEqual(game.rounds.length, n + 1);
+  game.endGame();
+  game.backToLobby();
+  assert.strictEqual(game.rounds.length, n);
+});
+
+test('cadeau : pas de points qui tombent après l’affichage du podium', () => {
+  const { game, clock } = make({ bonuses: ['gift'] });
+  const a = game.join({ name: 'A', level: 'adulte' });
+  game.start();
+  until(game, clock, 'intro');
+  game.giveGift(a.id);
+  game.endGame();
+  const s = game.players.get(a.id).score;
+  assert.strictEqual(s, 500, 'le cadeau est réglé avant le podium');
+  clock.advance(20000);
+  assert.strictEqual(game.players.get(a.id).score, s);
+});
+
+test('famille : un joueur déconnecté ne fait pas attendre les autres', () => {
+  const { game, clock } = make();
+  const [a, b] = ['A', 'B'].map((n) => game.join({ name: n, level: 'adulte' }));
+  game.setConfig({ rounds: [{ type: 'famille', count: 2 }] });
+  game.start();
+  until(game, clock, 'collect');
+  game.familyAnswer(a.id, 'Les crêpes');
+  game.disconnect(b.id);
+  clock.advance(1300);
+  assert.strictEqual(game.phase, 'question');
+});
+
+test('vidéo des règles : la pause fonctionne', () => {
+  const { game, clock } = make({ bonuses: ['rules'] });
+  game.join({ name: 'A', level: 'adulte' });
+  game.start();
+  assert.strictEqual(game.phase, 'rules');
+  clock.advance(10000);
+  game.pause();
+  clock.advance(120000);
+  assert.strictEqual(game.phase, 'rules');
+  game.resume();
+  clock.advance(36000);
+  assert.strictEqual(game.phase, 'intro');
+});
+
+test('blind test arrivé après le démarrage : il entre dans les manches proposées, sans toucher aux réglages choisis', () => {
+  const tracks = lib().blindtest;
+  const { game } = make({ content: { blindtest: [] } });
+  assert.ok(!game.rounds.some((r) => r.type === 'blindtest'));
+  game.content.blindtest = tracks;
+  game.refreshDefaultRounds();
+  assert.ok(game.rounds.some((r) => r.type === 'blindtest'));
+  game.setConfig({ rounds: [{ type: 'culture', count: 3 }] });
+  game.refreshDefaultRounds();
+  assert.strictEqual(game.rounds.length, 1);
+});
+
 console.log(`${count} tests réussis`);
