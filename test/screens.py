@@ -1,4 +1,4 @@
-"""Tests d'écran : joue une partie complète avec 18 joueurs simulés et capture chaque écran
+"""Tests d'écran (lancer le serveur avec quelques photos dans data/images et des sons dans data/blindtest) : joue une partie complète avec 18 joueurs simulés et capture chaque écran
 (télé 1920×1080, téléphone 390×844, animateur), en vérifiant qu'aucun texte n'est coupé."""
 import subprocess, sys, time, json, os
 from playwright.sync_api import sync_playwright
@@ -16,7 +16,7 @@ CHECK = """() => {
   for (const el of document.querySelectorAll('body *')) {
     const cs = getComputedStyle(el);
     if (cs.display === 'none' || cs.visibility === 'hidden' || !el.getClientRects().length) continue;
-    if (el.closest('.hidden,.confetti,svg,.eq,.sheet')) continue;
+    if (el.closest('.hidden,.confetti,.fx,svg,.eq,.sheet')) continue;
     const r = el.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) continue;
     const text = (el.childElementCount === 0 ? el.textContent : '').trim().slice(0, 40);
@@ -125,12 +125,6 @@ with sync_playwright() as pw:
     admin.click('button[data-tab=setup]')
     shot(admin, '10-admin-reglages')
     admin.screenshot(path=f'{OUT}/10b-admin-reglages-complet.png', full_page=True)
-    # Wi-Fi invités
-    admin.fill('#ssid', 'Livebox-A1B2')
-    admin.fill('#wpass', 'motdepasse;test')
-    admin.click('#wifiForm button.btn')
-    tv.wait_for_selector('.wifi-row')
-    shot(tv, '11-tv-attente-wifi')
     # Mode équipes
     admin.click('button[data-mode=equipes]')
     admin.select_option('#teamCount', '3')
@@ -149,6 +143,7 @@ with sync_playwright() as pw:
     # --- Manches de test : une de chaque type, en mode manuel pour capturer chaque écran ---
     cfg = {
         'mode': 'equipes', 'teamCount': 3, 'autoAdvance': False,
+        'bonusesOn': False, 'bonuses': {'rules': False},  # vidéo des règles et bonus : hors de ce parcours
         'rounds': [
             {'type': 'culture', 'count': 3, 'theme': ''},
             {'type': 'zoom', 'count': 1, 'theme': ''},

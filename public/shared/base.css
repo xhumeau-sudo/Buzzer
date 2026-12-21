@@ -21,7 +21,7 @@
   --c6: #159aa8;
   --c7: #d6478f;
   --radius: 18px;
-  --on-accent: var(--on-accent);
+  --on-accent: #231800;
   --brand-grad: linear-gradient(90deg, #ffd66b, #f59e42 45%, #ff6b6b);
   --bg-fx: radial-gradient(1200px 700px at 15% -10%, #24346b55, transparent 60%), radial-gradient(900px 600px at 110% 110%, #6b1f2e44, transparent 60%);
   --font-title: var(--font);

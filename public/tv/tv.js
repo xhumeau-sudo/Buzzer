@@ -246,6 +246,8 @@
       s.challenge && [s.challenge.id, s.challenge.step, s.challenge.mode, s.challenge.buzz, s.challenge.result],
       q ? [q.cancelled, q.frozen, q.gold, q.special] : null,
       s.phase === 'collect' ? s.collect : null,
+      // Points donnés par l'animateur pendant le classement ou le podium : l'écran suit.
+      s.phase === 'scores' || s.phase === 'final' ? s.ranking.players.map((p) => [p.id, p.name, p.avatar, p.score]) : null,
     ]);
   }
 
@@ -509,6 +511,7 @@
   // Une suite de scènes animées qui défilent toutes seules ; Espace / « Suivant » / le bouton la passent.
   function rulesScenes() {
     const b = state.bonuses || {};
+    const nb = state.choiceCounts || {};
     const types = new Set(state.rounds.map((r) => r.type));
     const av = state.ranking.players.map((p) => p.avatar);
     const scenes = [];
@@ -518,9 +521,9 @@
         <div class="rs-btns"><i class="choice-0">Rome</i><i class="choice-1">Milan</i><i class="choice-2">Naples</i><i class="choice-3">Turin</i></div></div><span class="rs-finger emoji">👆</span></div>
       <div class="rs-txt"><h1>Ton téléphone est ta manette</h1><p>La question s’affiche sur la télé et sur ton téléphone : touche la bonne réponse avant la fin du chrono !</p></div></div>`);
     scenes.push(`<h1>Chacun sa question, à son niveau</h1><div class="rs-cards">
-      <div class="rs-card" style="--d:0s"><div class="emoji">${LEVELS.enfant.icon}</div><b>${esc(LEVELS.enfant.plural)}</b><small>4 réponses au choix</small></div>
-      <div class="rs-card" style="--d:.3s"><div class="emoji">${LEVELS.ado.icon}</div><b>${esc(LEVELS.ado.plural)}</b><small>6 réponses au choix</small></div>
-      <div class="rs-card" style="--d:.6s"><div class="emoji">${LEVELS.adulte.icon}</div><b>${esc(LEVELS.adulte.plural)}</b><small>8 réponses au choix</small></div></div>
+      <div class="rs-card" style="--d:0s"><div class="emoji">${LEVELS.enfant.icon}</div><b>${esc(LEVELS.enfant.plural)}</b><small>${nb.enfant || 4} réponses au choix</small></div>
+      <div class="rs-card" style="--d:.3s"><div class="emoji">${LEVELS.ado.icon}</div><b>${esc(LEVELS.ado.plural)}</b><small>${nb.ado || 6} réponses au choix</small></div>
+      <div class="rs-card" style="--d:.6s"><div class="emoji">${LEVELS.adulte.icon}</div><b>${esc(LEVELS.adulte.plural)}</b><small>${nb.adulte || 8} réponses au choix</small></div></div>
       <p>Petits et grands jouent ensemble, à armes égales.</p>`);
     scenes.push(`<div class="rs-row"><div class="rs-clock"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="44"/><circle class="bar" cx="50" cy="50" r="44"/></svg><span class="emoji">⏱️</span></div>
       <div class="rs-txt"><h1>Juste et rapide = plus de points</h1><p>Une bonne réponse rapporte <b class="gold">500 à 1 000 points</b> : plus tu réponds vite, plus tu gagnes. Les questions difficiles (★★★) rapportent encore plus. Une mauvaise réponse ne fait rien perdre.</p></div></div>`);

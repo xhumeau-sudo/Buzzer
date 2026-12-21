@@ -10,7 +10,7 @@
   let draft = null; // réglages en cours d'édition (non envoyés)
   let dirty = false;
   let rafId = null;
-  let keys = { game: '', players: '', setup: '' };
+  let keys = { game: '', msg: '', myst: '', players: '', setup: '' };
   let playing = Buzzer.storage.get('hostPlays') === '1'; // l'animateur joue aussi : on masque les réponses
 
   const PHASES = { lobby: 'Salle d’attente', rules: 'Vidéo des règles', intro: 'Annonce de la manche', bet: 'Pari final', collect: 'Réponses secrètes (famille)', challenge: 'Défi « Dessine ou mime »', question: 'Question en cours', reveal: 'Réponse affichée', scores: 'Classement', final: 'Podium final' };
@@ -28,6 +28,9 @@
       $('#main').classList.remove('hidden');
     } else if (!silent) {
       $('#loginErr').textContent = r.error || 'Connexion impossible.';
+    } else if (!r.badPin) {
+      // Réseau lent ou trop d'essais : le code enregistré reste bon, on réessaie un peu plus tard.
+      setTimeout(() => { if (socket.connected) login(pin, true); }, 5000);
     } else {
       Buzzer.storage.del('pin');
       $('#login').classList.remove('hidden');
@@ -55,7 +58,7 @@
       mode: s.mode,
       teamCount: s.teams.length,
       teamNames: s.teams.map((t) => t.name),
-      rounds: s.rounds.map((r) => ({ type: r.type, count: r.count, theme: r.theme || '', source: r.source || '' })),
+      rounds: s.rounds.filter((r) => !r.surprise).map((r) => ({ type: r.type, count: r.count, theme: r.theme || '', source: r.source || '' })),
       autoAdvance: s.autoAdvance,
       choiceCounts: { ...s.choiceCounts },
       buzzDelays: { ...s.buzzDelays },
@@ -91,13 +94,11 @@
   function renderGame() {
     const s = state;
     const q = s.question;
-    const key = JSON.stringify([s.phase, s.paused, s.round, q && q.id, q && q.answered.length, q && q.buzz, s.solution, s.players.length, s.players.filter((p) => p.connected).length, s.autoAdvance, s.rounds, s.betting, s.collect, q && q.special, s.counts.mystery, s.challenge, s.pendingChallenge, s.forceGold, s.tvMessage, q && [q.gold, q.cancelled, q.frozen], playing]);
+    const key = JSON.stringify([s.phase, s.paused, s.round, q && q.id, q && q.answered.length, q && q.buzz, s.solution, s.players.length, s.players.filter((p) => p.connected).length, s.autoAdvance, s.rounds, s.betting, s.collect, q && q.special, s.challenge, s.pendingChallenge, s.forceGold, q && [q.gold, q.cancelled, q.frozen], playing]);
+    renderGameForms(s);
     if (key === keys.game) return;
-    const focus = document.activeElement;
-    if (focus && ['INPUT', 'SELECT', 'TEXTAREA'].includes(focus.tagName) && $('#tab-game').contains(focus) && keys.game) return;
-    if ($('#mystFile') && $('#mystFile').files.length) return; // photo choisie, pas encore envoyée
     keys.game = key;
-    const el = $('#tab-game');
+    const el = $('#gameLive');
     const connected = s.players.filter((p) => p.connected).length;
     let html = '';
 
@@ -161,6 +162,24 @@
         </div></div>`;
       if (s.phase !== 'final') html += powersHtml(s, q);
     }
+    el.innerHTML = html;
+    progressLoop();
+  }
+
+  // Formulaires de l'onglet Partie : à part du direct, pour qu'une saisie en cours ne cache jamais un joueur qui buzze.
+  function renderGameForms(s) {
+    const inGame = s.phase !== 'lobby' && s.phase !== 'final';
+    const msgKey = JSON.stringify([inGame, s.tvMessage]);
+    if (msgKey !== keys.msg && !(inGame && keys.msg && document.activeElement && document.activeElement.id === 'msgText')) {
+      keys.msg = msgKey;
+      $('#gameMsg').innerHTML = inGame ? messageHtml(s) : '';
+    }
+    const mystKey = String(s.counts.mystery);
+    if (mystKey === keys.myst) return;
+    // Photo choisie ou réponse en cours de saisie, pas encore envoyée.
+    if (keys.myst && ['#mystFile', '#mystWide', '#mystAnswer', '#mystDecoys'].some((k) => $(k) && $(k).value)) return;
+    keys.myst = mystKey;
+    let html = '';
     html += `<form class="card" id="mystForm"><h2>📷 Photo mystère</h2>
       <p class="hint">Prends un objet de la maison : d’abord en très gros plan, puis en plan plus large. Sur la télé, le gros plan s’affiche, puis le plan large à mi-temps comme indice. ${s.counts.mystery} photo${s.counts.mystery > 1 ? 's' : ''} en réserve.</p>
       <label class="field">1. Très gros plan<input type="file" id="mystFile" accept="image/*" capture="environment"></label>
@@ -172,8 +191,7 @@
       <p class="hint">Ajoute ensuite une manche « 📷 Photo mystère » dans les réglages, ou pendant la partie entre deux manches.</p></form>`;
     html += `<div class="card"><label class="check"><input type="checkbox" id="playing" ${playing ? 'checked' : ''}> Je joue aussi (masquer les bonnes réponses ici)</label>
       <p class="hint">Rejoins la partie avec ton téléphone comme les autres ; cette page ne t’affichera plus les réponses.</p></div>`;
-    el.innerHTML = html;
-    progressLoop();
+    $('#gameMyst').innerHTML = html;
   }
 
   // ---------- Pouvoirs de l'animateur ----------
@@ -189,9 +207,13 @@
       </div>
       <button class="btn ghost sm" data-act="scoreAllCustom">✏️ Points à tous (montant au choix)</button>
       ${q && ['question', 'reveal'].includes(s.phase) && !q.cancelled ? '<button class="btn ghost sm" data-act="cancelQuestion" data-confirm="Annuler cette question ? Les points et les jokers joués dessus sont rendus.">🚫 Annuler la question (contestée)</button>' : ''}
-      <form id="msgForm" class="msg-row"><input id="msgText" maxlength="120" placeholder="Message sur la télé (ex. Pause dessert ! 🍰)" value="${esc(s.tvMessage ? s.tvMessage.text : '')}"><button class="btn sm">📢 Afficher</button></form>
-      ${s.tvMessage ? '<button class="btn ghost sm" data-act="message">Retirer le message</button>' : ''}
       <p class="hint">Geler un joueur, lui offrir un joker ou lui lancer un défi « Dessine ou mime » : onglet Joueurs.</p></div>`;
+  }
+
+  function messageHtml(s) {
+    return `<div class="card"><h2>Message sur la télé</h2>
+      <form id="msgForm" class="msg-row"><input id="msgText" maxlength="120" placeholder="Message sur la télé (ex. Pause dessert ! 🍰)" value="${esc(s.tvMessage ? s.tvMessage.text : '')}"><button class="btn sm">📢 Afficher</button></form>
+      ${s.tvMessage ? '<button class="btn ghost sm" data-act="message">Retirer le message</button>' : ''}</div>`;
   }
 
   // Montant libre : 500 pour donner, -250 pour retirer.
@@ -250,7 +272,7 @@
         const r2 = await fetch('/api/mystere', { method: 'POST', headers: { 'Content-Type': wb.type || 'image/jpeg', 'x-pin': pin, 'x-wide-for': encodeURIComponent(r.file) }, body: wb }).then((x) => x.json());
         if (!r2.ok) Buzzer.toast(r2.error || 'Plan large non envoyé');
       }
-      if (r.ok) { Buzzer.toast(`📷 Photo ajoutée (${r.count} en réserve)`); ['#mystFile', '#mystWide', '#mystAnswer', '#mystDecoys'].forEach((k) => { $(k).value = ''; }); } else Buzzer.toast(r.error || 'Envoi impossible');
+      if (r.ok) { Buzzer.toast(`📷 Photo ajoutée (${r.count} en réserve)`); ['#mystFile', '#mystWide', '#mystAnswer', '#mystDecoys'].forEach((k) => { $(k).value = ''; }); render(); } else Buzzer.toast(r.error || 'Envoi impossible');
     } catch { Buzzer.toast('Envoi impossible'); }
     $('#mystSend').disabled = false;
   });
