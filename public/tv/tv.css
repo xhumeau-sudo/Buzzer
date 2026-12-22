@@ -41,7 +41,8 @@ body.idle { cursor: none; }
 .side-row span { font-size: 1.35rem; color: var(--muted); }
 
 .lobby-main { display: flex; flex-direction: column; min-height: 0; gap: 1.6rem; }
-.lobby-title { font-size: 5.6rem; margin: 0; line-height: 1; }
+/* Le dégradé ne se peint que dans la boîte du titre : elle doit englober les jambages (g, q). */
+.lobby-title { font-size: 5.6rem; margin: -.175em 0; line-height: 1.35; }
 .lobby-sub { font-size: 2rem; color: var(--muted); margin: 0; }
 .players-grid {
   flex: 1; min-height: 0; overflow: hidden;
