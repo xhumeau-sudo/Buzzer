@@ -493,15 +493,13 @@
         <div class="join-card">
           <h2>Rejoindre la partie</h2>
           <div class="qr main"><img alt="QR code pour rejoindre" src="${qrSrc(joinUrl)}"></div>
-          <div class="join-url">${esc(location.host)}/j</div>
           <div class="side-row admin-row"><div class="qr"><img alt="QR code de la page animateur" src="${qrSrc(location.origin + '/admin')}"></div>
-            <div><b>🎤 Animateur</b><span>${esc(location.host)}/admin</span></div></div>
+            <div><b>🎤 Animateur</b></div></div>
         </div>
         <div class="lobby-main">
           <h1 class="lobby-title brand">Le grand quiz</h1>
           <p class="lobby-sub">Prends ton téléphone, choisis ton avatar et ton niveau !</p>
           ${list}
-          <div class="rounds-row">${state.rounds.map((r, i) => `<span class="pill">${i + 1}. ${esc(r.icon)} ${esc(r.label)}${r.theme ? ' · ' + esc(r.theme) : ''}</span>`).join('')}</div>
           <div class="waiting">En attente de l’animateur…</div>
         </div>
       </div>`;
