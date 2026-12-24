@@ -87,6 +87,10 @@
       clearTimeout(lostTimer);
       if (banner) { banner.remove(); banner = null; }
     });
+    // Au retour de l'appareil photo ou de la veille, le téléphone a coupé la connexion : on la reprend tout de suite.
+    const wake = () => { if (document.visibilityState === 'visible' && !socket.connected) socket.connect(); };
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('online', wake);
     return socket;
   };
 

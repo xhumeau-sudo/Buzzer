@@ -148,7 +148,8 @@ function requirePin(req, res, next) {
   const err = checkPin(clientIp(req.socket.remoteAddress, req.headers), String(req.get('x-pin') || ''));
   return err ? res.status(403).json({ error: err }) : next();
 }
-app.post('/api/mystere', requirePin, express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '8mb' }), (req, res) => {
+const uploads = new Map(); // derniers envois reçus : un envoi répété après une coupure n'est pas enregistré deux fois
+app.post('/api/mystere', requirePin, express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '30mb' }), (req, res) => {
   if (!Buffer.isBuffer(req.body) || req.body.length < 100) return res.status(400).json({ error: 'Image manquante.' });
   const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[req.get('content-type')] || 'jpg';
   const file = `photo-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`;
@@ -157,6 +158,8 @@ app.post('/api/mystere', requirePin, express.raw({ type: ['image/jpeg', 'image/p
   // Fausses réponses proposées par l'animateur, séparées par des « ; » (jusqu'à 7).
   const decoys = [...new Set(clean('x-decoys', 400).split(';').map((d) => d.trim().slice(0, 45)).filter(Boolean))].slice(0, 7);
   const wideFor = clean('x-wide-for', 80);
+  const uploadId = clean('x-upload-id', 60);
+  if (uploadId && uploads.has(uploadId)) return res.json({ ok: true, file: uploads.get(uploadId), count: library.mystery.length });
   try {
     fs.writeFileSync(path.join(DATA_DIR, 'mystere', file), req.body);
     const meta = readMysteryMeta();
@@ -168,9 +171,16 @@ app.post('/api/mystere', requirePin, express.raw({ type: ['image/jpeg', 'image/p
   } catch (e) {
     return res.status(500).json({ error: 'Photo non enregistrée : ' + e.message });
   }
+  if (uploadId) uploads.set(uploadId, file);
+  if (uploads.size > 200) uploads.delete(uploads.keys().next().value);
   library.mystery = content.loadMystery(DATA_DIR);
   game.changed('config');
   return res.json({ ok: true, file, count: library.mystery.length });
+});
+// Erreur pendant la réception (photo trop lourde, envoi coupé) : une réponse lisible par la page.
+app.use('/api/mystere', (err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  return res.status(err.status || 500).json({ error: err.status === 413 ? 'Photo trop lourde (30 Mo maximum).' : 'Photo mal reçue. Réessaie.' });
 });
 app.use('/media/blindtest', express.static(path.join(DATA_DIR, 'blindtest'), { maxAge: '1d', dotfiles: 'ignore' }));
 app.get('/media/deezer/:id', async (req, res) => {
