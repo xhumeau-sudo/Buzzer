@@ -932,6 +932,41 @@ test('cadeau : pas de points qui tombent après l’affichage du podium', () => 
   assert.strictEqual(game.players.get(a.id).score, s);
 });
 
+test('boîte mystère : tous les effets sortent, sans répétition proche, et le chrono réduit reste rare', () => {
+  const { game, clock } = make({ bonuses: ['gift'] });
+  const a = game.join({ name: 'A', level: 'adulte' });
+  game.join({ name: 'B', level: 'adulte' });
+  game.start();
+  until(game, clock, 'intro');
+  const seen = [];
+  for (let i = 0; i < 6000; i++) {
+    game.giveGift(a.id);
+    seen.push(game.giftChoose(a.id, 'open').outcome);
+  }
+  assert.strictEqual(new Set(seen).size, 12);
+  seen.forEach((k, i) => assert.ok(!seen.slice(Math.max(0, i - 6), i).includes(k), `${k} revient trop vite`));
+  const share = seen.filter((k) => k === 'short').length / seen.length;
+  assert.ok(share > 0.02 && share < 0.075, `chrono réduit : ${share}`);
+  if (process.env.SHOW) console.log(Object.entries(seen.reduce((o, k) => ({ ...o, [k]: (o[k] || 0) + 1 }), {})).map(([k, n]) => `${k} ${(n / 60).toFixed(1)}%`).join(', '));
+  // Un effet récent reste écarté à la partie suivante.
+  game.backToLobby();
+  assert.deepStrictEqual(game.recentBoxes, seen.slice(-6));
+});
+
+test('boîte mystère : la prochaine bonne réponse compte triple, une seule fois', () => {
+  const { game, clock } = make({ bonuses: ['gift'] });
+  const a = game.join({ name: 'A', level: 'adulte' });
+  game.start();
+  until(game, clock, 'intro');
+  a.boostNext = true;
+  until(game, clock, 'question');
+  assert.strictEqual(game.multiplier(game.current, a.id), 3);
+  assert.strictEqual(a.boostNext, false);
+  game.next();
+  until(game, clock, 'question');
+  assert.strictEqual(game.multiplier(game.current, a.id), 1);
+});
+
 test('famille : un joueur déconnecté ne fait pas attendre les autres', () => {
   const { game, clock } = make();
   const [a, b] = ['A', 'B'].map((n) => game.join({ name: n, level: 'adulte' }));

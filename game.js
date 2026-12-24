@@ -86,9 +86,10 @@ const MYSTERY = [
   { key: 'nothing', w: 2, icon: '🫥', text: 'Rien du tout… la boîte était vide' },
   { key: 'robLeader', w: 2, icon: '🦹', text: 'Tu prends 300 pts au premier du classement' },
   { key: 'charity', w: 1, icon: '🤝', text: 'Le dernier du classement gagne 500 pts' },
-  { key: 'boost', w: 2, icon: '⚡', text: 'Ta prochaine question compte double' },
-  { key: 'short', w: 2, icon: '⏳', text: 'Chrono réduit de 30 % pendant 3 questions' },
+  { key: 'boost', w: 2, icon: '⚡', text: 'Si ta prochaine réponse est juste, ses points sont triplés !' },
+  { key: 'short', w: 1, icon: '⏳', text: 'Chrono réduit de 30 % pendant 3 questions' },
 ];
+const MYSTERY_MEMORY = 6; // un effet ne revient pas avant 6 autres boîtes, même d'une partie à l'autre
 const DOUBLE_PENALTY = 300;
 const STEAL_POINTS = 200;
 const MAX_MULT = 4;
@@ -146,6 +147,7 @@ class Game {
     this.timers = timers;
     this.now = now;
     this.rnd = rnd;
+    this.recentBoxes = []; // derniers effets sortis de la boîte mystère
     this.listeners = [];
     this.players = new Map(); // id -> player
     this.mode = 'solo';
@@ -433,9 +435,10 @@ class Game {
       this.changed('gift');
       return { kept: gift.offer };
     }
-    const total = MYSTERY.reduce((t, m) => t + m.w, 0);
-    let r = this.rnd() * total;
-    const m = MYSTERY.find((x) => (r -= x.w) < 0) || MYSTERY[0];
+    const pool = MYSTERY.filter((x) => !this.recentBoxes.includes(x.key));
+    let r = this.rnd() * pool.reduce((t, x) => t + x.w, 0);
+    const m = pool.find((x) => (r -= x.w) < 0) || pool[0];
+    this.recentBoxes = [...this.recentBoxes, m.key].slice(-MYSTERY_MEMORY);
     const others = this.activePlayers().filter((x) => x.id !== p.id);
     let detail = '';
     switch (m.key) {
@@ -1105,7 +1108,7 @@ class Game {
   // Multiplicateur commun d'une question (or, finale) pour un joueur (double mise).
   multiplier(q, playerId) {
     // Les effets se cumulent, mais sans dépasser ×4 pour ne pas tout jouer sur une question.
-    return Math.min(MAX_MULT, (q.gold ? 2 : 1) * (q.finale ? 3 : 1) * (q.doubles.has(playerId) ? 2 : 1) * (q.boosts && q.boosts.has(playerId) ? 2 : 1));
+    return Math.min(MAX_MULT, (q.gold ? 2 : 1) * (q.finale ? 3 : 1) * (q.doubles.has(playerId) ? 2 : 1) * (q.boosts && q.boosts.has(playerId) ? 3 : 1));
   }
 
   // ---------- Déroulement ----------
