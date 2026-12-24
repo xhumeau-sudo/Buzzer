@@ -388,7 +388,7 @@
       return undefined;
     }
     const answered = q.myAnswer !== null;
-    const fx = `${q.shortMe ? '<span class="tag warn">⏳ Chrono réduit de 30 %</span>' : ''}${q.boostMe ? '<span class="tag">⚡ Cette question compte double pour toi</span>' : ''}`;
+    const fx = `${q.shortMe ? '<span class="tag warn">⏳ Chrono réduit de 30 %</span>' : ''}${q.boostMe ? '<span class="tag">⚡ Cette question compte triple pour toi</span>' : ''}`;
     app.innerHTML = `${head()}${fx ? `<div class="fx-tags">${fx}</div>` : ''}
       <p class="q-text">${esc(q.text)}</p>
       ${choicesHtml(q, answered ? 'locked' : '')}
