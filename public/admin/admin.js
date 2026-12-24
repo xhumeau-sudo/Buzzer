@@ -11,6 +11,7 @@
   let dirty = false;
   let rafId = null;
   let keys = { game: '', msg: '', myst: '', players: '', setup: '' };
+  let pinCode = Buzzer.storage.get('pin') || ''; // gardé en mémoire : la navigation privée n'enregistre rien
   let playing = Buzzer.storage.get('hostPlays') === '1'; // l'animateur joue aussi : on masque les réponses
 
   const PHASES = { lobby: 'Salle d’attente', rules: 'Vidéo des règles', intro: 'Annonce de la manche', bet: 'Pari final', collect: 'Réponses secrètes (famille)', challenge: 'Défi « Dessine ou mime »', question: 'Question en cours', reveal: 'Réponse affichée', scores: 'Classement', final: 'Podium final' };
@@ -23,6 +24,7 @@
   async function login(pin, silent) {
     const r = await Buzzer.emit(socket, 'login', { pin });
     if (r.ok) {
+      pinCode = pin;
       Buzzer.storage.set('pin', pin);
       $('#login').classList.add('hidden');
       $('#main').classList.remove('hidden');
@@ -32,13 +34,14 @@
       // Réseau lent ou trop d'essais : le code enregistré reste bon, on réessaie un peu plus tard.
       setTimeout(() => { if (socket.connected) login(pin, true); }, 5000);
     } else {
+      pinCode = '';
       Buzzer.storage.del('pin');
       $('#login').classList.remove('hidden');
       $('#main').classList.add('hidden');
     }
   }
   $('#loginForm').addEventListener('submit', (e) => { e.preventDefault(); login($('#pin').value.trim()); });
-  socket.on('connect', () => { const pin = Buzzer.storage.get('pin'); if (pin) login(pin, true); });
+  socket.on('connect', () => { if (pinCode) login(pinCode, true); });
 
   async function act(type, data) {
     const r = await Buzzer.emit(socket, 'action', { type, data });
@@ -166,6 +169,17 @@
     progressLoop();
   }
 
+  // Photos choisies, pas encore envoyées. mainSent : gros plan déjà reçu par le NAS, seul le plan large reste à envoyer.
+  const myst = { main: null, wide: null, mainSent: '' };
+  let mystBusy = false;
+  let mystMsg = { text: '', bad: false }; // gardé hors de la page : elle est redessinée à chaque photo reçue
+  function photoField(slot, label) {
+    return `<div class="field">${label}<div class="grid2">
+        <label class="btn ghost sm">📷 Prendre<input type="file" class="sr-file" data-slot="${slot}" accept="image/*" capture="environment"></label>
+        <label class="btn ghost sm">🖼️ Galerie<input type="file" class="sr-file" data-slot="${slot}" accept="image/*"></label></div>
+        <span class="myst-picked" id="picked-${slot}"></span></div>`;
+  }
+
   // Formulaires de l'onglet Partie : à part du direct, pour qu'une saisie en cours ne cache jamais un joueur qui buzze.
   function renderGameForms(s) {
     const inGame = s.phase !== 'lobby' && s.phase !== 'final';
@@ -177,17 +191,18 @@
     const mystKey = String(s.counts.mystery);
     if (mystKey === keys.myst) return;
     // Photo choisie ou réponse en cours de saisie, pas encore envoyée.
-    if (keys.myst && ['#mystFile', '#mystWide', '#mystAnswer', '#mystDecoys'].some((k) => $(k) && $(k).value)) return;
+    if (keys.myst && (mystBusy || myst.main || myst.wide || ['#mystAnswer', '#mystDecoys'].some((k) => $(k) && $(k).value))) return;
     keys.myst = mystKey;
     let html = '';
     html += `<form class="card" id="mystForm"><h2>📷 Photo mystère</h2>
       <p class="hint">Prends un objet de la maison : d’abord en très gros plan, puis en plan plus large. Sur la télé, le gros plan s’affiche, puis le plan large à mi-temps comme indice. ${s.counts.mystery} photo${s.counts.mystery > 1 ? 's' : ''} en réserve.</p>
-      <label class="field">1. Très gros plan<input type="file" id="mystFile" accept="image/*" capture="environment"></label>
-      <label class="field">2. Plan plus large (facultatif)<input type="file" id="mystWide" accept="image/*" capture="environment"></label>
+      ${photoField('main', '1. Très gros plan')}
+      ${photoField('wide', '2. Plan plus large (facultatif)')}
       <input id="mystAnswer" maxlength="60" placeholder="La bonne réponse (ex. une passoire)" autocomplete="off">
       <input id="mystDecoys" maxlength="400" placeholder="Fausses réponses, séparées par ; (ex. un tamis ; une râpe ; un entonnoir)" autocomplete="off">
       <p class="hint">Avec des fausses réponses, chacun choisit sur son téléphone (plus on répond tôt, plus on gagne). Sans, c’est au buzzer.</p>
-      <div class="grid2"><button class="btn sm" id="mystSend">Envoyer la photo</button><button type="button" class="btn ghost sm" data-act="mysteryClear" data-confirm="Vider la réserve de photos mystère ?" ${s.counts.mystery ? '' : 'disabled'}>Vider la réserve</button></div>
+      <div class="grid2"><button class="btn sm" id="mystSend" ${mystBusy ? 'disabled' : ''}>Envoyer la photo</button><button type="button" class="btn ghost sm" data-act="mysteryClear" data-confirm="Vider la réserve de photos mystère ?" ${s.counts.mystery ? '' : 'disabled'}>Vider la réserve</button></div>
+      <p class="myst-status${mystMsg.bad ? ' bad' : ''}" id="mystStatus" role="status">${esc(mystMsg.text)}</p>
       <p class="hint">Ajoute ensuite une manche « 📷 Photo mystère » dans les réglages, ou pendant la partie entre deux manches.</p></form>`;
     html += `<div class="card"><label class="check"><input type="checkbox" id="playing" ${playing ? 'checked' : ''}> Je joue aussi (masquer les bonnes réponses ici)</label>
       <p class="hint">Rejoins la partie avec ton téléphone comme les autres ; cette page ne t’affichera plus les réponses.</p></div>`;
@@ -246,35 +261,111 @@
     else if (type === 'flag') act('flag', {}).then((ok) => ok && Buzzer.toast('Question signalée : elle ne sera plus posée'));
     else act(type, {});
   });
+  // Ouvre la photo : createImageBitmap d'abord, sinon une balise image (anciens téléphones, photos HEIC sur iPhone).
+  async function decode(file) {
+    if (window.createImageBitmap) {
+      const bmp = await createImageBitmap(file).catch(() => null);
+      if (bmp) return bmp;
+    }
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image();
+      await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+      return img;
+    } catch { return null; } finally { setTimeout(() => URL.revokeObjectURL(url), 10000); }
+  }
   // Photo réduite dans le navigateur avant l'envoi (plus rapide, et le NAS n'a rien à convertir).
   async function shrink(file) {
-    const img = await createImageBitmap(file).catch(() => null);
-    if (!img) return file;
-    const k = Math.min(1, 1600 / Math.max(img.width, img.height));
-    const cv = document.createElement('canvas');
-    cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
-    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
-    return new Promise((res) => cv.toBlob((b) => res(b || file), 'image/jpeg', 0.85));
+    const img = await decode(file);
+    let blob = null;
+    if (img) {
+      const w = img.naturalWidth || img.width;
+      const h = img.naturalHeight || img.height;
+      const k = Math.min(1, 1600 / Math.max(w, h));
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      if (img.close) img.close();
+      blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.85));
+    }
+    if (blob) return blob;
+    // Réduction impossible : l'original part tel quel si la télé sait l'afficher.
+    if (/^image\/(jpeg|png|webp)$/.test(file.type)) return file;
+    throw new Error('Ce téléphone n’arrive pas à lire cette photo (format non reconnu). Reprends-la avec « Prendre », ou choisis une photo JPEG.');
   }
+  // Réseau faible : trois essais. Le même numéro d'envoi évite d'enregistrer la photo deux fois.
+  async function sendPhoto(blob, headers, label) {
+    const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    for (let n = 1; ; n++) {
+      try { return await postPhoto(blob, { ...headers, 'x-upload-id': id }, label); }
+      catch (err) {
+        if (!err.network || n >= 3) throw err;
+        mystStatus(`Connexion coupée, nouvel essai (${n + 1}/3)…`);
+        await new Promise((r) => setTimeout(r, 2000 * n));
+      }
+    }
+  }
+  function postPhoto(blob, headers, label) {
+    return new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open('POST', '/api/mystere');
+      x.timeout = 120000;
+      x.setRequestHeader('Content-Type', blob.type || 'image/jpeg');
+      x.setRequestHeader('x-pin', pinCode);
+      for (const k of Object.keys(headers)) x.setRequestHeader(k, encodeURIComponent(headers[k]));
+      x.upload.onprogress = (e) => { if (e.lengthComputable) mystStatus(`Envoi ${label} : ${Math.round((e.loaded / e.total) * 100)} %`); };
+      x.onload = () => {
+        let r = null;
+        try { r = JSON.parse(x.responseText); } catch { /* réponse du proxy, pas du jeu */ }
+        if (r && r.ok) resolve(r); else reject(new Error((r && r.error) || `Le serveur a refusé la photo (erreur ${x.status}).`));
+      };
+      const cut = (msg) => () => reject(Object.assign(new Error(msg), { network: true }));
+      x.onerror = cut('Connexion coupée pendant l’envoi. Vérifie le réseau, puis réessaie.');
+      x.ontimeout = cut('Envoi trop long : le réseau est lent. Réessaie.');
+      x.send(blob);
+    });
+  }
+  // Message qui reste affiché sous le bouton (un message furtif se rate facilement).
+  function mystStatus(text, bad) {
+    mystMsg = { text, bad: !!bad };
+    const el = $('#mystStatus');
+    if (el) { el.textContent = text; el.classList.toggle('bad', !!bad); }
+  }
+  document.addEventListener('change', (e) => {
+    const slot = e.target.dataset && e.target.dataset.slot;
+    if (!slot || !e.target.files[0]) return;
+    myst[slot] = e.target.files[0];
+    if (slot === 'main') myst.mainSent = '';
+    e.target.value = '';
+    $('#picked-' + slot).textContent = '✅ Photo prête';
+    mystStatus('');
+  });
   document.addEventListener('submit', async (e) => {
     if (e.target.id !== 'mystForm') return;
     e.preventDefault();
-    const f = $('#mystFile').files[0];
-    if (!f) { Buzzer.toast('Choisis ou prends une photo'); return; }
+    if (mystBusy) return;
+    const { main, wide } = myst;
+    if (!main) { mystStatus('Prends ou choisis d’abord une photo (gros plan).', true); return; }
+    mystBusy = true;
     $('#mystSend').disabled = true;
     try {
-      const blob = await shrink(f);
-      const pin = Buzzer.storage.get('pin') || '';
-      const r = await fetch('/api/mystere', { method: 'POST', headers: { 'Content-Type': blob.type || 'image/jpeg', 'x-pin': pin, 'x-answer': encodeURIComponent($('#mystAnswer').value.trim()), 'x-decoys': encodeURIComponent($('#mystDecoys').value.trim()) }, body: blob }).then((x) => x.json());
-      const w = $('#mystWide').files[0];
-      if (r.ok && w) {
-        const wb = await shrink(w);
-        const r2 = await fetch('/api/mystere', { method: 'POST', headers: { 'Content-Type': wb.type || 'image/jpeg', 'x-pin': pin, 'x-wide-for': encodeURIComponent(r.file) }, body: wb }).then((x) => x.json());
-        if (!r2.ok) Buzzer.toast(r2.error || 'Plan large non envoyé');
+      mystStatus('Préparation de la photo…');
+      if (!myst.mainSent) {
+        const r = await sendPhoto(await shrink(main), { 'x-answer': $('#mystAnswer').value.trim(), 'x-decoys': $('#mystDecoys').value.trim() }, 'de la photo');
+        myst.mainSent = r.file;
       }
-      if (r.ok) { Buzzer.toast(`📷 Photo ajoutée (${r.count} en réserve)`); ['#mystFile', '#mystWide', '#mystAnswer', '#mystDecoys'].forEach((k) => { $(k).value = ''; }); render(); } else Buzzer.toast(r.error || 'Envoi impossible');
-    } catch { Buzzer.toast('Envoi impossible'); }
+      if (wide) {
+        try { await sendPhoto(await shrink(wide), { 'x-wide-for': myst.mainSent }, 'du plan large'); }
+        catch (err) { throw new Error(`Gros plan enregistré, mais pas le plan large. ${err.message}`); }
+      }
+      Object.assign(myst, { main: null, wide: null, mainSent: '' });
+      ['#mystAnswer', '#mystDecoys'].forEach((k) => { $(k).value = ''; });
+      ['main', 'wide'].forEach((k) => { $('#picked-' + k).textContent = ''; });
+      mystStatus('✅ Photo ajoutée à la réserve');
+    } catch (err) { mystStatus('⚠️ ' + (err.message || 'Envoi impossible'), true); }
+    mystBusy = false;
     $('#mystSend').disabled = false;
+    render();
   });
   document.addEventListener('submit', (e) => {
     if (e.target.id !== 'msgForm') return;
